@@ -1,0 +1,20 @@
+{
+  "langrev": "1",
+  "warnings": [ "no-unused" ],
+  "dependency-search-paths": [ ],
+  "dependencies": [ ],
+  "authors": [ "mun1r" ],
+  "version": "0.8.7",
+  "sources": [ "src/**" ],
+  "test-sources": [ "test/**" ],
+  "c-sources": [ "csource/**" ],
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "m4-monitor": {
+      "type": "executable"
+    }
+  },
+  "cpu": "generic",
+  "opt": "O2"
+}

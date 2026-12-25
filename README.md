@@ -1,146 +1,56 @@
 # m4-monitor
 
-A compact terminal system monitor for a Mac mini M4, written in Rust with a
-small trimmed C sampler behind FFI. One version, one panel, six metrics:
+Lightweight CLI/TUI system monitor for Apple Silicon (Mac mini M4), written in [C3](https://c3-lang.org/) (`0.8.7`) with a C sampler core (`csource/sampler.c`) and zero external TUI dependencies.
 
-```text
-╭──────────────────────────────────────────────────────────────────────────────────╮
-│ ● M4 Monitor                                                                  2s │
-│ PERFORMANCE ────────────────────────── │ DISK ────────────────────────────────── │
-│                                        │   ●   Read                    2.0 MiB/s │
-│ CPU                              12.3% │   ●   Write                   1.0 MiB/s │
-│ ████▋───────────────────────────────── │ NETWORK ─────────────────────────────── │
-│ GPU                              14.0% │   ● ↓ Download                1.0 MiB/s │
-│ █████▍──────────────────────────────── │   ● ↑ Upload                128.0 KiB/s │
-│ RAM                 9.3 GiB / 16.0 GiB │ POWER ───────────────────────────────── │
-│ ██████████████████████▏─────────────── │       System                     3.70 W │
-│ q quit · space pause · +/- interval                                              │
-╰──────────────────────────────────────────────────────────────────────────────────╯
-```
+No `sudo` required.
 
-The layout is compact and responsive: wide terminals (>= 92 columns)
-get two columns in a panel capped at 84 wide and 12 rows tall
-(PERFORMANCE beside DISK / NETWORK / POWER), medium terminals
-(56-91 columns) stack one column capped at 72 wide with CPU / GPU / RAM
-as one-line label + bar + value rows, and narrow terminals keep that
-stack at terminal width without truncating values. There are no blank
-spacer rows; resizing re-layouts live.
-A dot beside each Disk/Network row shows current activity only
-(accent above zero, muted at zero, hollow when unavailable); it does
-not encode magnitude.
+## Features
 
-No NPU row: there is no verified NPU utilization percentage on this
-machine, and an ANE wattage substitute would not be the same metric.
-No per-core, temperature, fan, SMART, session totals, IP addresses, load
-average, or SoC breakdown either.
+- **CPU**: total utilization, P-core / E-core cluster averages, load average (`1m 5m 15m`), and per-core usage mapped authoritatively from `IODeviceTree:/cpus` (`logical-cpu-id` + `cluster-type`) + `PROCESSOR_BASIC_INFO`
+- **GPU**: `IOAccelerator` device utilization, `Renderer %` / `Tiler %`, and `In use system memory`
+- **Memory**: Activity Monitor formula (`App + Wired + Compressed`) plus `Cached` and `Free`
+- **Network**: 64-bit `NET_RT_IFLIST2`, simultaneous Ethernet + Wi-Fi interface/IPv4/rate/session tracking
+- **Disk & SMART**: physical `IOBlockStorageDriver` live read/write + session totals, root `statvfs` capacity & free space, internal NVMe SMART health/wear/TBW/temperature
+- **Thermal & Fan**: AppleSMC P/E/GPU hotspot tiers + IOHID `PMU`/`PMU2`/`NAND` + fan RPM
+- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`) + AppleCLPC SoC breakdown (`CPU`/`GPU`/`ANE`/`DRAM`/`DCS`/`Package`)
+- **ANSI TUI (zero external deps)**: Tokyo Night palette, neutral rounded borders, sub-cell eighth-block bars (`▏..█`), right-aligned sparklines with baseline, responsive 2-column / 1-column / compact / tall layouts (capped at 140 cols), synchronized frame output (`\x1b[?2026h`) for zero flicker, live shortcuts (`Space`/`p` pause/resume, `+`/`-` adjust interval 1–10s, `q`/`Q`/`Ctrl-C` clean exit with terminal restore), `NO_COLOR` & `TERM=dumb`/SSH ASCII fallback
+- **CLI**: `--snapshot` (plain text) and `--json` (escaped JSON, `null` for unavailable metrics)
 
-## Accuracy
+## Install (macOS Apple Silicon / Linux)
 
-Metric definitions are preserved from the previous sampler, which was
-verified against MiniMonitor on the target Mac mini M4 (Mac16,10,
-macOS 27.3):
-
-| Metric | Source |
-| --- | --- |
-| CPU | `host_processor_info(PROCESSOR_CPU_LOAD_INFO)` tick deltas (user + system + nice over total) |
-| GPU | IOAccelerator `PerformanceStatistics` → `Device Utilization %`, validated finite 0–100 |
-| RAM | `HOST_VM_INFO64`: App (internal − purgeable) + Wired + Compressed, over `hw.memsize` |
-| Disk I/O | Physical `IOBlockStorageDriver` byte counters; virtual/disk-image drivers excluded |
-| Network | 64-bit `NET_RT_IFLIST2` counters summed over up/running `en*`/`pdp_ip` interfaces (Ethernet + Wi-Fi on the target) |
-| Power | AppleSMC `PSTR` (overall system power), validated 0–500 W |
-
-Rules that keep the numbers honest:
-
-- Rates use the actual elapsed monotonic time, not the nominal interval.
-- The first sample, the first tick after resuming from pause, and the
-  first tick after sleep/wake report CPU/disk/network as `--` while new
-  baselines form. Counter resets and interface/disk set changes do the
-  same for that interval. Intervals outside 0.4–15 s produce no rate.
-- A failed or out-of-range sensor read is `--`, never `0`.
-- Nothing is smoothed or estimated. Cadence gates match the previous
-  sampler: network/disk at most every 0.4 s, GPU reuses a value younger
-  than 0.8 s, and Power refreshes at most every 6 s (so at a 2 s interval
-  Power can be up to ~6 s old, exactly as before).
-- Small rates stay exact in B/s below 10 KiB/s instead of rounding to a
-  misleading fraction.
-
-### Accuracy comparison checklist
-
-Before trusting a build, compare it side by side with MiniMonitor (and
-the previous `blood-monitor`, if still installed) at the same interval:
-
-1. Idle for ~30 s: CPU/GPU/RAM/Power in the same order; RAM used within
-   display rounding.
-2. CPU load (`yes > /dev/null` in another terminal): CPU rises together.
-3. GPU load (a graphics-heavy window/animation): GPU rises together.
-4. A large download/upload: Download/Upload in the same order. Small momentary
-   differences are sampling-moment variation, not definition drift.
-5. A large file copy: Disk Read/Write in the same order.
-6. Pause with Space for >15 s, resume: first tick shows `--` for
-   CPU/Disk/Network, next tick shows real rates (no spike).
-7. Sleep/wake: same `--` first tick, then recovery without restarting.
-
-## Install
-
-Requires a stable Rust toolchain and Xcode Command Line Tools (for the C
-sampler). No `sudo` required to run.
+Requires [C3](https://github.com/c3lang/c3c) (`0.8.7`) and Xcode Command Line Tools (macOS) or `clang` (Linux).
 
 ```sh
-cargo install --path . --locked
-m4-monitor
+./install.sh
 ```
 
-That installs to `~/.cargo/bin/m4-monitor` (make sure `~/.cargo/bin` is
-on your `PATH`). To install into `~/.local/bin` instead:
+`install.sh` runs `c3c test`, builds `m4-monitor` (`-O2`, automatically linking `IOKit`, `CoreFoundation`, and `SystemConfiguration` on macOS), smoke-tests `--version`, and atomically installs to `~/.local/bin/m4-monitor`.
+
+Uninstall:
 
 ```sh
-cargo install --path . --locked --root ~/.local
-```
-
-To build without installing:
-
-```sh
-cargo build --release --locked
-./target/release/m4-monitor
+./uninstall.sh
 ```
 
 ## Usage
 
 ```sh
-m4-monitor                  # TUI, 2 s refresh
-m4-monitor --interval 1     # 1 s refresh (1..10)
-m4-monitor --help
-m4-monitor --version
+m4-monitor                  # Full TUI (2s refresh, q to quit)
+m4-monitor --interval 1     # 1s refresh
+m4-monitor --diag           # Show sampler timing & wake diagnostics footer
+m4-monitor --snapshot       # One-shot text snapshot
+m4-monitor --json           # One-shot JSON snapshot
+m4-monitor --help           # All options and diagnostic isolation flags
 ```
-
-Keys: `q`/`Q`/`Ctrl-C` quit, `Space`/`p` pause/resume, `+`/`-` change
-the interval live. `NO_COLOR` or `TERM=dumb` gives plain ASCII without
-colour. Medium and narrow terminals use the one-column stack described
-above.
-
-## Limits
-
-- Designed and verified for one machine: Mac mini M4 (Mac16,10) on
-  macOS 27.3. Other Macs may work, but sensor definitions are unproven
-  there; unavailable metrics show `--`.
-- Non-macOS builds compile with an unavailable-stub sampler (all `--`)
-  so the Rust code and tests run anywhere; they do not measure anything.
-- Power uses the private AppleSMC user-client ABI and GPU uses
-  IOAccelerator performance statistics; a future macOS could change
-  either, in which case those rows become `--` rather than wrong numbers.
 
 ## Development
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked --release
+# Linux
+c3c test
+c3c build
+
+# macOS Apple Silicon
+c3c test -z -framework -z IOKit -z -framework -z CoreFoundation -z -framework -z SystemConfiguration
+c3c build -z -framework -z IOKit -z -framework -z CoreFoundation -z -framework -z SystemConfiguration
 ```
-
-Run these on the target Mac before merging; checks on another machine
-prove compilation and tests there, not sensor values on a Mac mini M4.
-
-## License
-
-MIT; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
