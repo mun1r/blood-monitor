@@ -107,6 +107,18 @@ fn void test_render_frame_smoke() @test
 	assert(f.contains("bars: share of SoC"));
 	assert(f.contains("compact"));
 	assert(f.contains("refresh 2s"));
+	// Count rendered rows (newlines + 1): must fit inside 30 rows with zero scroll!
+	long nl30 = 0;
+	foreach (char c : f) { if (c == '\n') nl30++; }
+	assert(nl30 + 1 <= 30);
+
+	// Also verify 120x31 with --diag fits without scrolling
+	s.diag = true;
+	String f31 = m4_monitor::render_frame(&s, 120, 31);
+	long nl31 = 0;
+	foreach (char c : f31) { if (c == '\n') nl31++; }
+	assert(nl31 + 1 <= 31);
+	s.diag = false;
 
 	// Explicit compact mode
 	s.compact = true;

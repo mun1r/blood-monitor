@@ -14,11 +14,11 @@ extern fn long term_poll_key(long timeout_ms);
 extern fn void term_write_all(char* data, long len);
 
 // ---- Tokyo Night palette (matching blood-monitor A1-A5) ----
-const uint INK_BORDER = 0x45475a;
-const uint INK_TRACK  = 0x3b3f52;
+const uint INK_BORDER = 0x565f82;
+const uint INK_TRACK  = 0x4c536e;
 const uint INK_KEY    = 0xc0caf5;
 const uint INK_TEXT   = 0xc0caf5;
-const uint INK_MUTED  = 0x565f89;
+const uint INK_MUTED  = 0x7e88ad;
 const uint INK_LIVE   = 0x9ece6a;
 const uint INK_CPU    = 0x7aa2f7;
 const uint INK_ECORE  = 0x7dcfff;
@@ -249,8 +249,20 @@ fn void Line.acc(&self, TuiState* s, uint hex, bool bold, String text) => self.s
 
 struct Panel
 {
+	String title;
+	String note;
+	uint title_hex;
 	Line[16] rows;
 	usz count;
+}
+
+fn Panel panel_new(String title, String note, uint hex)
+{
+	Panel p;
+	p.title = title;
+	p.note = note;
+	p.title_hex = hex;
+	return p;
 }
 
 fn void Panel.add(&self, Line l)
@@ -297,8 +309,7 @@ fn uint core_hex(char k) => k == CORE_E ? INK_ECORE : INK_CPU;
 
 fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 {
-	Panel p;
-	Line t = line_new(); t.acc(s, INK_CPU, true, "CPU"); p.add(t);
+	Panel p = panel_new("CPU", "", INK_CPU);
 
 	String cpu = pad_left(format_percent_x10(s.snap.cpu_x10), 5);
 	String suffix = (s.snap.p_cores > 0 || s.snap.e_cores > 0)
@@ -369,11 +380,8 @@ fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 
 fn Panel build_gpu(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new();
-	t.acc(s, INK_GPU, true, "GPU");
-	if (s.snap.gpu_mem_in_use >= 0) t.dim(s, string::tformat("  mem %s", format_bytes(s.snap.gpu_mem_in_use)));
-	p.add(t);
+	String note = s.snap.gpu_mem_in_use >= 0 ? string::tformat("mem %s", format_bytes(s.snap.gpu_mem_in_use)) : "";
+	Panel p = panel_new("GPU", note, INK_GPU);
 
 	String gpu = pad_left(format_percent_x10(s.snap.gpu_x10), 5);
 	bool has_rt = s.snap.gpu_renderer_x10 >= 0 || s.snap.gpu_tiler_x10 >= 0;
@@ -390,8 +398,7 @@ fn Panel build_gpu(TuiState* s, bool detailed, long inner_w)
 
 fn Panel build_memory(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new(); t.acc(s, INK_MEM, true, "Memory"); p.add(t);
+	Panel p = panel_new("Memory", "", INK_MEM);
 	long pm = permille_of(s.snap.mem_used, s.snap.total_memory);
 	String val = string::tformat("%s / %s", format_bytes(s.snap.mem_used), format_bytes(s.snap.total_memory));
 	p.add(bar_line(s, "", pm, INK_MEM, val, inner_w > 22 ? inner_w - 22 : 8));
@@ -451,8 +458,7 @@ fn Line iface_line(TuiState* s, String label, String name, String ip, long down,
 
 fn Panel build_network(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new(); t.acc(s, INK_NET, true, "Network"); p.add(t);
+	Panel p = panel_new("Network", "", INK_NET);
 	String dn = s.ascii ? "v" : "↓";
 	String up_s = s.ascii ? "^" : "↑";
 
@@ -476,8 +482,7 @@ fn Panel build_network(TuiState* s, bool detailed, long inner_w)
 
 fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new(); t.acc(s, INK_DISK, true, "Disk"); p.add(t);
+	Panel p = panel_new("Disk", "", INK_DISK);
 
 	Line l1 = line_new();
 	l1.dim(s, "read "); l1.pri(s, pad_left(format_rate(s.snap.disk_read), 11));
@@ -524,11 +529,7 @@ fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 
 fn Panel build_thermal(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new();
-	t.acc(s, INK_THERM, true, "Thermal");
-	t.dim(s, s.ascii ? "  scale 0-100 C" : "  scale 0–100 °C");
-	p.add(t);
+	Panel p = panel_new("Thermal", s.ascii ? "scale 0-100 C" : "scale 0–100 °C", INK_THERM);
 
 	long bw = inner_w > 24 ? inner_w - 24 : 8;
 	p.add(bar_line(s, "P core ", s.snap.temp_p, temp_hex(s.snap.temp_p), pad_left(format_temp_x10(s.snap.temp_p, s.ascii), 7), bw));
@@ -551,11 +552,7 @@ fn Panel build_thermal(TuiState* s, bool detailed, long inner_w)
 
 fn Panel build_power(TuiState* s, bool detailed, long inner_w)
 {
-	Panel p;
-	Line t = line_new();
-	t.acc(s, INK_POWER, true, "Power");
-	t.dim(s, "  bars: share of SoC");
-	p.add(t);
+	Panel p = panel_new("Power", "bars: share of SoC", INK_POWER);
 
 	Line l1 = line_new();
 	l1.dim(s, "System "); l1.pri(s, format_watts_mw(s.snap.power_system));
@@ -590,12 +587,36 @@ fn void ColLines.push(&self, String line)
 
 fn void render_panel_boxed(ColLines* dst, TuiState* s, Panel* p, long inner_w, bool bordered)
 {
+	String hch = s.ascii ? "-" : "─";
+	String sep = s.ascii ? " | " : " · ";
 	if (bordered)
 	{
 		Line top = line_new();
-		DString hbar = dstring::temp_with_capacity((sz)((inner_w + 2) * 3));
-		hbar.append_string_repeat(s.ascii ? "-" : "─", (sz)(inner_w + 2));
-		top.acc(s, INK_BORDER, false, string::tformat("%s%s%s", s.ascii ? "+" : "╭", hbar.str_view(), s.ascii ? "+" : "╮"));
+		if (p.title.len > 0)
+		{
+			long span_w = inner_w + 2;
+			long used = 2 + utf8_cols(p.title) + 1;
+			bool show_note = p.note.len > 0 && (used + 3 + utf8_cols(p.note) < span_w);
+			if (show_note) used += 3 + utf8_cols(p.note);
+			long tail = span_w > used ? span_w - used : 1;
+			DString tbar = dstring::temp_with_capacity((sz)(tail * 3));
+			tbar.append_string_repeat(hch, (sz)tail);
+
+			top.acc(s, INK_BORDER, false, string::tformat("%s%s ", s.ascii ? "+" : "╭", hch));
+			top.acc(s, p.title_hex, true, p.title);
+			if (show_note)
+			{
+				top.dim(s, sep);
+				top.dim(s, p.note);
+			}
+			top.acc(s, INK_BORDER, false, string::tformat(" %s%s", tbar.str_view(), s.ascii ? "+" : "╮"));
+		}
+		else
+		{
+			DString hbar = dstring::temp_with_capacity((sz)((inner_w + 2) * 3));
+			hbar.append_string_repeat(hch, (sz)(inner_w + 2));
+			top.acc(s, INK_BORDER, false, string::tformat("%s%s%s", s.ascii ? "+" : "╭", hbar.str_view(), s.ascii ? "+" : "╮"));
+		}
 		dst.push(top.buf.str_view());
 
 		String vbar = s.ascii ? "|" : "│";
@@ -610,12 +631,21 @@ fn void render_panel_boxed(ColLines* dst, TuiState* s, Panel* p, long inner_w, b
 			dst.push(row.buf.str_view());
 		}
 
+		DString bbar = dstring::temp_with_capacity((sz)((inner_w + 2) * 3));
+		bbar.append_string_repeat(hch, (sz)(inner_w + 2));
 		Line bot = line_new();
-		bot.acc(s, INK_BORDER, false, string::tformat("%s%s%s", s.ascii ? "+" : "╰", hbar.str_view(), s.ascii ? "+" : "╯"));
+		bot.acc(s, INK_BORDER, false, string::tformat("%s%s%s", s.ascii ? "+" : "╰", bbar.str_view(), s.ascii ? "+" : "╯"));
 		dst.push(bot.buf.str_view());
 	}
 	else
 	{
+		if (p.title.len > 0)
+		{
+			Line hdr = line_new();
+			hdr.acc(s, p.title_hex, true, p.title);
+			if (p.note.len > 0) { hdr.dim(s, "  "); hdr.dim(s, p.note); }
+			dst.push(hdr.buf.str_view());
+		}
 		for (usz i = 0; i < p.count; i++)
 		{
 			dst.push(p.rows[i].buf.str_view());
@@ -631,7 +661,6 @@ fn String compact_temp(long x10, bool ascii)
 
 fn String render_compact_frame(TuiState* s, long width, long height)
 {
-	(void)height;
 	bool bordered = width >= 56;
 	long eff_w = width > 84 ? 84 : width;
 	long raw_pad = 1 + (width - eff_w) / 2;
@@ -650,6 +679,11 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 
 	DString frame = dstring::temp_with_capacity(8192);
 	frame.append_string("\x1b[?2026h\x1b[H");
+
+	// Optical vertical centering in tall windows; flush top in split panes.
+	long card_rows = (long)(bordered ? 10 : 8) + 2 + (long)(s.diag ? 1 : 0);
+	long top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
+	for (long t = 0; t < top_pad; t++) frame.append_string("\x1b[K\r\n");
 
 	// Header
 	String meta = string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s);
@@ -736,13 +770,13 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_dsk);
 
-	// 5. Network
+	// 5. Network (tight arrow-to-rate pairing so small values stay cohesive)
 	Line r_net = line_new();
 	r_net.acc(s, INK_NET, true, "Net   ");
 	r_net.acc(s, INK_NET, false, string::tformat("%s ", dn));
-	r_net.pri(s, pad_left(format_rate(s.snap.net_down), 10));
+	r_net.pri(s, format_rate(s.snap.net_down));
 	r_net.acc(s, INK_NET_UP, false, string::tformat("  %s ", up_s));
-	r_net.pri(s, pad_left(format_rate(s.snap.net_up), 10));
+	r_net.pri(s, format_rate(s.snap.net_up));
 	String if_name = s.snap.eth_name_len > 0 ? s.snap.eth_name() : s.snap.wifi_name();
 	String if_ip = s.snap.eth_name_len > 0 ? s.snap.eth_ip() : s.snap.wifi_ip();
 	if (if_name.len > 0 && inner_w >= 54)
@@ -878,7 +912,8 @@ fn String render_frame(TuiState* s, long width, long height)
 	frame.append_char_repeat(' ', (sz)side_pad);
 	frame.append_string(hdr.buf.str_view());
 	frame.append_string("\x1b[K\r\n");
-	if (wide) frame.append_string("\x1b[K\r\n");
+	long need_for_gaps = (long)31 + (long)(s.diag ? 1 : 0);
+	if (wide && height >= need_for_gaps) frame.append_string("\x1b[K\r\n");
 
 	// Panels
 	Panel p_cpu = build_cpu(s, detailed, tall, inner_w);
@@ -926,7 +961,7 @@ fn String render_frame(TuiState* s, long width, long height)
 			}
 			frame.append_string("\x1b[K\r\n");
 		}
-		frame.append_string("\x1b[K\r\n");
+		if (height >= need_for_gaps - 1) frame.append_string("\x1b[K\r\n");
 	}
 	else
 	{
