@@ -4,31 +4,40 @@ A compact terminal system monitor for a Mac mini M4, written in Rust with a
 small trimmed C sampler behind FFI. One version, one panel, six metrics:
 
 ```text
-╭──────────────────────────────────────────────────────────╮
-│ ● M4 Monitor                                          2s │
-│ SYSTEM ───────────────────────────────────────────────── │
-│ CPU                                                12.3% │
-│ ██████▋───────────────────────────────────────────────── │
-│ GPU                                                14.0% │
-│ ███████▌──────────────────────────────────────────────── │
-│ RAM                                   9.3 GiB / 16.0 GiB │
-│ ███████████████████████████████▍──────────────────────── │
-│ DISK ─────────────────────────────────────────────────── │
-│     Read                                       2.0 MiB/s │
-│     Write                                      1.0 MiB/s │
-│ NETWORK ──────────────────────────────────────────────── │
-│   ↓ Download                                   1.0 MiB/s │
-│   ↑ Upload                                   128.0 KiB/s │
-│ POWER ────────────────────────────────────────────────── │
-│     Overall                                       3.70 W │
-│ q quit · space pause · +/- interval                      │
-╰──────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────╮
+│ ● M4 Monitor                                                          2s │
+│ PERFORMANCE ──────────────────────────────────────────────────────────── │
+│ CPU                                                                12.3% │
+│ ████████▉─────────────────────────────────────────────────────────────── │
+│                                                                          │
+│ GPU                                                                14.0% │
+│ ██████████▏───────────────────────────────────────────────────────────── │
+│                                                                          │
+│ RAM                                                   9.3 GiB / 16.0 GiB │
+│ █████████████████████████████████████████▉────────────────────────────── │
+│                                                                          │
+│ DISK ─────────────────────────────────────────────────────────────────── │
+│   ●   Read                                                     2.0 MiB/s │
+│   ●   Write                                                    1.0 MiB/s │
+│                                                                          │
+│ NETWORK ──────────────────────────────────────────────────────────────── │
+│   ● ↓ Download                                                 1.0 MiB/s │
+│   ● ↑ Upload                                                 128.0 KiB/s │
+│                                                                          │
+│ POWER ────────────────────────────────────────────────────────────────── │
+│   ●   System                                                      3.70 W │
+│ q quit · space pause · +/- interval                                      │
+│ q quit · space pause · +/- interval                                      │
+╰──────────────────────────────────────────────────────────────────────────╯
 ```
 
 The layout is responsive: wide terminals (>= 110 columns) get two
-balanced columns (SYSTEM beside DISK / NETWORK / POWER), medium
-terminals stretch one column with the window, and narrow terminals
+balanced columns (PERFORMANCE beside DISK / NETWORK / POWER), medium
+terminals stretch one capped column with the window, and narrow terminals
 stack compact rows without truncating values. Resizing re-layouts live.
+A dot beside each Disk/Network row shows current activity only
+(accent above zero, muted at zero, hollow when unavailable); it does
+not encode magnitude.
 
 No NPU row: there is no verified NPU utilization percentage on this
 machine, and an ANE wattage substitute would not be the same metric.

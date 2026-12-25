@@ -3,12 +3,12 @@
 //! component; NO_COLOR or TERM=dumb switches to plain ASCII.
 //!
 //! Breakpoints (width, with height deciding breathing room):
-//! - wide (>= 110): two balanced columns, SYSTEM left, DISK / NETWORK /
+//! - wide (>= 110): two balanced columns, PERFORMANCE left, DISK / NETWORK /
 //!   POWER right, using the terminal width instead of a small centred box;
 //! - medium (72..=109): one column that stretches with the terminal;
 //! - narrow (< 72): stacked compact rows, still a fixed label/value grid.
 //!
-//! Every group has a muted header (SYSTEM, DISK, NETWORK, POWER) and the
+//! Every group has a muted header (PERFORMANCE, DISK, NETWORK, POWER) and the
 //! same vertical rhythm. Disk rows are Read/Write and network rows are
 //! Download/Upload under their headers, never bare R/W or Net. Values are
 //! bold and right-aligned on one edge per column; units are muted.
@@ -136,7 +136,7 @@ fn group_header(name: &str, width: usize, ascii: bool) -> Line {
     ])
 }
 
-/// One SYSTEM metric. Spacious: label and value on one line, a full-width
+/// One PERFORMANCE metric. Spacious: label and value on one line, a full-width
 /// bar beneath. Compact: label, bar, and value share one line.
 fn metric_block(
     label: &str,
@@ -176,11 +176,33 @@ fn metric_block(
 /// One I/O or Power row: indented label, value on the column's right edge.
 /// `arrow` (download/upload) carries the component colour; the word stays
 /// neutral so the row reads as a word first, a symbol second.
-fn value_row(label: &str, arrow: Option<&str>, value: String, col: usize, role: Role) -> Line {
-    // The label word always starts in the same column; the arrow sits in
-    // the gutter before it, and rows without an arrow leave it blank.
+fn value_row(
+    label: &str,
+    arrow: Option<&str>,
+    value: String,
+    col: usize,
+    role: Role,
+    activity: Option<bool>,
+    ascii: bool,
+) -> Line {
+    // Activity dot: accent when the current rate is > 0, muted when it is
+    // exactly 0, hollow muted when unavailable. It claims presence only,
+    // never magnitude. The label word always starts in the same column;
+    // the arrow sits in the gutter before it.
+    let (dot, dot_role, dot_bold) = match activity {
+        Some(true) => (if ascii { "*" } else { "●" }, role, true),
+        Some(false) => (if ascii { "." } else { "●" }, Role::Muted, false),
+        None => (if ascii { "o" } else { "○" }, Role::Muted, false),
+    };
     let mut segments = vec![seg("  ".to_string(), Role::Text)];
     let mut used = 2;
+    if dot_bold {
+        segments.push(seg_bold(dot.to_string(), dot_role));
+    } else {
+        segments.push(seg(dot.to_string(), dot_role));
+    }
+    segments.push(seg(" ".to_string(), Role::Text));
+    used += 2;
     if let Some(arrow) = arrow {
         segments.push(seg_bold(arrow.to_string(), role));
         segments.push(seg(" ".to_string(), Role::Text));
@@ -234,8 +256,8 @@ pub fn render_lines(
     };
     // The panel uses the terminal: a small margin, a generous cap.
     let panel = match breakpoint {
-        Breakpoint::Wide => (width - 4).min(144),
-        Breakpoint::Medium => (width - 4).min(100),
+        Breakpoint::Wide => (width - 4).min(104),
+        Breakpoint::Medium => (width - 4).min(76),
         Breakpoint::Narrow => width - 2,
     }
     .max(20)
@@ -328,7 +350,7 @@ pub fn render_lines(
                 spacious,
             ),
         ];
-        let mut system = vec![group_header("SYSTEM", col_left, ascii)];
+        let mut system = vec![group_header("PERFORMANCE", col_left, ascii)];
         system.extend(join_sections(metrics, if spacious { gap } else { 0 }));
 
         let disk = vec![
@@ -339,6 +361,8 @@ pub fn render_lines(
                 format_rate(snapshot.disk_read_bps),
                 col_right,
                 Role::Io,
+                snapshot.disk_read_bps.map(|v| v > 0),
+                ascii,
             ),
             value_row(
                 "Write",
@@ -346,6 +370,8 @@ pub fn render_lines(
                 format_rate(snapshot.disk_write_bps),
                 col_right,
                 Role::Io,
+                snapshot.disk_write_bps.map(|v| v > 0),
+                ascii,
             ),
         ];
         let network = vec![
@@ -356,6 +382,8 @@ pub fn render_lines(
                 format_rate(snapshot.network_down_bps),
                 col_right,
                 Role::Io,
+                snapshot.network_down_bps.map(|v| v > 0),
+                ascii,
             ),
             value_row(
                 "Upload",
@@ -363,16 +391,20 @@ pub fn render_lines(
                 format_rate(snapshot.network_up_bps),
                 col_right,
                 Role::Io,
+                snapshot.network_up_bps.map(|v| v > 0),
+                ascii,
             ),
         ];
         let power = vec![
             group_header("POWER", col_right, ascii),
             value_row(
-                "Overall",
+                "System",
                 None,
                 format_power_mw(snapshot.power_mw),
                 col_right,
                 Role::Power,
+                snapshot.power_mw.map(|v| v > 0),
+                ascii,
             ),
         ];
 
@@ -409,13 +441,20 @@ pub fn render_lines(
     // Spacious blocks first (wide/medium), then compact; within each, the
     // widest group gap that still fits the height.
     let spacious_allowed = breakpoint != Breakpoint::Narrow;
-    // One blank row between groups is the rhythm; taller terminals get
-    // their breathing room from the header/footer blanks and from the
-    // panel centring vertically, not from stretching groups apart.
+    // Taller terminals widen the group gap (capped at 3) and then spread
+    // any remaining rows above/below the content inside the panel, so
+    // the space is distributed instead of pooling under a small box.
     let candidates: &[(bool, usize)] = if spacious_allowed {
-        &[(true, 1), (true, 0), (false, 1), (false, 0)]
+        &[
+            (true, 3),
+            (true, 2),
+            (true, 1),
+            (true, 0),
+            (false, 1),
+            (false, 0),
+        ]
     } else {
-        &[(false, 1), (false, 0)]
+        &[(false, 2), (false, 1), (false, 0)]
     };
     let mut content = build(false, 0);
     for &(spacious, gap) in candidates {
@@ -433,12 +472,28 @@ pub fn render_lines(
         content = candidate;
     }
     let breathing = content.len() + 6 <= height;
+    // Panel fills the terminal height (one row margin top/bottom) when
+    // there is room; leftover rows split above/below the content.
+    let base = content.len() + 4 + if breathing { 2 } else { 0 };
+    // Cap the in-panel padding: beyond a few rows the panel simply
+    // centres, so leftover space splits evenly around it instead of
+    // becoming a void under the header.
+    let target = if height >= 18 {
+        height.saturating_sub(2).min(base + 4).max(base).min(height)
+    } else {
+        base.min(height)
+    };
+    let extra = target.saturating_sub(base);
+    let pad_top = extra / 2;
+    let pad_bottom = extra - pad_top;
 
     let mut lines = vec![border_line(tl, tr), frame(header)];
     if breathing {
         lines.push(frame(Line::default()));
     }
+    lines.extend((0..pad_top).map(|_| frame(Line::default())));
     lines.extend(content.into_iter().map(frame));
+    lines.extend((0..pad_bottom).map(|_| frame(Line::default())));
     if breathing {
         lines.push(frame(Line::default()));
     }
@@ -713,7 +768,15 @@ mod tests {
 
     fn assert_group_labels(all: &str) {
         for label in [
-            "SYSTEM", "DISK", "Read", "Write", "NETWORK", "Download", "Upload", "POWER", "Overall",
+            "PERFORMANCE",
+            "DISK",
+            "Read",
+            "Write",
+            "NETWORK",
+            "Download",
+            "Upload",
+            "POWER",
+            "System",
         ] {
             assert!(all.contains(label), "missing {label}");
         }
@@ -728,16 +791,17 @@ mod tests {
     #[test]
     fn wide_two_columns_120x30() {
         let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 30, false));
-        // Panel uses the terminal: 120 - 4 margin, not a 60-column box.
-        assert_eq!(lines[0].chars().count(), 116);
+        // Wide panel is capped at 104 so labels and values stay close,
+        // while still using far more than the old 60-column box.
+        assert_eq!(lines[0].chars().count(), 104);
         assert!(lines.len() <= 30);
         for line in &lines {
-            assert_eq!(line.chars().count(), 116, "ragged row: {line:?}");
+            assert_eq!(line.chars().count(), 104, "ragged row: {line:?}");
         }
         let all = lines.join("\n");
         assert_group_labels(&all);
         // SYSTEM and DISK headers share a row: two balanced columns.
-        let header_row = lines.iter().find(|l| l.contains("SYSTEM")).unwrap();
+        let header_row = lines.iter().find(|l| l.contains("PERFORMANCE")).unwrap();
         assert!(header_row.contains("DISK"), "{header_row:?}");
         assert!(header_row.contains('│'));
         // CPU value and Disk Read share a row, each on its column's
@@ -765,7 +829,7 @@ mod tests {
     #[test]
     fn medium_one_column_90x24() {
         let lines = plain(&render_lines(&sample_snapshot(), 2, false, 90, 24, false));
-        assert_eq!(lines[0].chars().count(), 86);
+        assert_eq!(lines[0].chars().count(), 76);
         assert!(lines.len() <= 24, "{} lines", lines.len());
         let all = lines.join("\n");
         assert_group_labels(&all);
@@ -778,7 +842,7 @@ mod tests {
         assert!(lines[cpu].contains("12.3% │"));
         let bar_row = &lines[cpu + 1];
         assert!(bar_row.contains('█') && bar_row.contains('─'));
-        assert_eq!(bar_row.chars().count(), 86);
+        assert_eq!(bar_row.chars().count(), 76);
         assert!(all.contains("↓ Download") && all.contains("1.0 MiB/s │"));
     }
 
@@ -851,6 +915,49 @@ mod tests {
         assert!(!all.contains("0.0%"));
         assert!(!all.contains("0 B/s"));
         assert!(!all.contains("0.00 W"));
+    }
+
+    #[test]
+    fn activity_dot_states() {
+        let mut snap = sample_snapshot();
+        snap.disk_write_bps = Some(0);
+        snap.network_up_bps = None;
+        let lines = render_lines(&snap, 2, false, 120, 30, false);
+        let dot_of = |label: &str| {
+            let line = lines
+                .iter()
+                .find(|l| l.plain().contains(label))
+                .unwrap_or_else(|| panic!("no {label}"));
+            line.segments
+                .iter()
+                .find(|s| s.text == "●" || s.text == "○")
+                .unwrap_or_else(|| panic!("no dot for {label}"))
+                .clone()
+        };
+        // Active: accent + bold. Zero: muted filled. Unavailable: hollow.
+        assert_eq!(dot_of("Read").role, Role::Io);
+        assert!(dot_of("Read").bold);
+        assert_eq!(dot_of("Write").role, Role::Muted);
+        assert!(!dot_of("Write").bold);
+        assert_eq!(dot_of("Upload").text, "○");
+        assert_eq!(dot_of("System").role, Role::Power);
+        // ASCII equivalents.
+        let ascii = plain(&render_lines(&snap, 2, false, 90, 24, true)).join("\n");
+        assert!(ascii.contains("*   Read"), "{ascii}");
+        assert!(ascii.contains(".   Write"), "{ascii}");
+        assert!(ascii.contains("o ^ Upload"), "{ascii}");
+    }
+
+    #[test]
+    fn tall_terminal_distributes_space() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 40, false));
+        // Gap widens and padding splits above/below; panel grows but
+        // does not stretch into a void on very tall terminals.
+        assert_eq!(lines.len(), 24);
+        let footer = lines.iter().position(|l| l.contains("q quit")).unwrap();
+        assert_eq!(footer, lines.len() - 2);
+        let short = plain(&render_lines(&sample_snapshot(), 2, false, 120, 14, false));
+        assert!(short.len() <= 14);
     }
 
     #[test]
