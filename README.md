@@ -34,10 +34,6 @@ machine, and an ANE wattage substitute would not be the same metric.
 No per-core, temperature, fan, SMART, session totals, IP addresses, load
 average, or SoC breakdown either.
 
-> This repository is still named `blood-monitor` from the previous Blood
-> implementation; renaming it is a separate step. The binary is
-> `m4-monitor`.
-
 ## Accuracy
 
 Metric definitions are preserved from the previous sampler, which was
