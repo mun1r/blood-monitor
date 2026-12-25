@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use crossterm::style::{Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor};
+use crossterm::style::{
+    Attribute, Color, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, size, Clear, ClearType, EnterAlternateScreen,
     LeaveAlternateScreen,
@@ -46,6 +48,10 @@ pub struct Segment {
     pub text: String,
     pub role: Role,
     pub bold: bool,
+    /// Paint `role` as the background: bar fills use spaces on a coloured
+    /// background so the fill renders as one solid band instead of a row
+    /// of segmented block glyphs.
+    pub background: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +75,7 @@ fn seg(text: impl Into<String>, role: Role) -> Segment {
         text: text.into(),
         role,
         bold: false,
+        background: false,
     }
 }
 
@@ -77,7 +84,36 @@ fn seg_bold(text: impl Into<String>, role: Role) -> Segment {
         text: text.into(),
         role,
         bold: true,
+        background: false,
     }
+}
+
+/// Segments for a bar: full cells become spaces on the component
+/// background (solid, unsegmented), the sub-cell remainder keeps its
+/// partial-block glyph in the foreground so accuracy is unchanged.
+fn bar_segments(filled: &str, track: &str, role: Role, ascii: bool) -> Vec<Segment> {
+    if ascii {
+        return vec![
+            seg(filled.to_string(), role),
+            seg(track.to_string(), Role::Muted),
+        ];
+    }
+    let full = filled.chars().filter(|c| *c == '█').count();
+    let partial: String = filled.chars().filter(|c| *c != '█').collect();
+    let mut segments = Vec::new();
+    if full > 0 {
+        segments.push(Segment {
+            text: " ".repeat(full),
+            role,
+            bold: false,
+            background: true,
+        });
+    }
+    if !partial.is_empty() {
+        segments.push(seg(partial, role));
+    }
+    segments.push(seg(track.to_string(), Role::Muted));
+    segments
 }
 
 fn display_width(text: &str) -> usize {
@@ -156,18 +192,15 @@ fn metric_block(
         ));
         vec![
             Line::new(head),
-            Line::new(vec![seg(filled, role), seg(track, Role::Muted)]),
+            Line::new(bar_segments(&filled, &track, role, ascii)),
         ]
     } else {
         let value_width = if col >= 48 { 18 } else { 13 };
         let bar_width = col.saturating_sub(6 + 2 + value_width).max(6);
         let (filled, track) = bar(fraction, bar_width, ascii);
-        let mut segments = vec![
-            seg_bold(pad_to(label, 6), role),
-            seg(filled, role),
-            seg(track, Role::Muted),
-            seg("  ".to_string(), Role::Text),
-        ];
+        let mut segments = vec![seg_bold(pad_to(label, 6), role)];
+        segments.extend(bar_segments(&filled, &track, role, ascii));
+        segments.push(seg("  ".to_string(), Role::Text));
         segments.extend(value_segments(&value, value_width));
         vec![Line::new(segments)]
     }
@@ -182,17 +215,20 @@ fn value_row(
     value: String,
     col: usize,
     role: Role,
-    activity: Option<bool>,
+    activity: Option<Option<bool>>,
     ascii: bool,
 ) -> Line {
     // Activity dot: accent when the current rate is > 0, muted when it is
     // exactly 0, hollow muted when unavailable. It claims presence only,
     // never magnitude. The label word always starts in the same column;
     // the arrow sits in the gutter before it.
+    // `None` means no dot at all (Power: activity is meaningless there);
+    // the gutter stays so labels align with Disk/Network.
     let (dot, dot_role, dot_bold) = match activity {
-        Some(true) => (if ascii { "*" } else { "●" }, role, true),
-        Some(false) => (if ascii { "." } else { "●" }, Role::Muted, false),
-        None => (if ascii { "o" } else { "○" }, Role::Muted, false),
+        Some(Some(true)) => (if ascii { "*" } else { "●" }, role, true),
+        Some(Some(false)) => (if ascii { "." } else { "●" }, Role::Muted, false),
+        Some(None) => (if ascii { "o" } else { "○" }, Role::Muted, false),
+        None => (" ", Role::Muted, false),
     };
     let mut segments = vec![seg("  ".to_string(), Role::Text)];
     let mut used = 2;
@@ -320,7 +356,7 @@ pub fn render_lines(
     // Sections are built per spacing candidate; the first candidate whose
     // panel fits the terminal height wins, so tall terminals breathe and
     // short ones tighten instead of clipping.
-    let build = |spacious: bool, gap: usize| -> Vec<Line> {
+    let build = |spacious: bool, metric_gap: usize, group_gap: usize| -> Vec<Line> {
         let metrics = vec![
             metric_block(
                 "CPU",
@@ -351,7 +387,10 @@ pub fn render_lines(
             ),
         ];
         let mut system = vec![group_header("PERFORMANCE", col_left, ascii)];
-        system.extend(join_sections(metrics, if spacious { gap } else { 0 }));
+        system.extend(join_sections(
+            metrics,
+            if spacious { metric_gap } else { 0 },
+        ));
 
         let disk = vec![
             group_header("DISK", col_right, ascii),
@@ -361,7 +400,7 @@ pub fn render_lines(
                 format_rate(snapshot.disk_read_bps),
                 col_right,
                 Role::Io,
-                snapshot.disk_read_bps.map(|v| v > 0),
+                Some(snapshot.disk_read_bps.map(|v| v > 0)),
                 ascii,
             ),
             value_row(
@@ -370,7 +409,7 @@ pub fn render_lines(
                 format_rate(snapshot.disk_write_bps),
                 col_right,
                 Role::Io,
-                snapshot.disk_write_bps.map(|v| v > 0),
+                Some(snapshot.disk_write_bps.map(|v| v > 0)),
                 ascii,
             ),
         ];
@@ -382,7 +421,7 @@ pub fn render_lines(
                 format_rate(snapshot.network_down_bps),
                 col_right,
                 Role::Io,
-                snapshot.network_down_bps.map(|v| v > 0),
+                Some(snapshot.network_down_bps.map(|v| v > 0)),
                 ascii,
             ),
             value_row(
@@ -391,7 +430,7 @@ pub fn render_lines(
                 format_rate(snapshot.network_up_bps),
                 col_right,
                 Role::Io,
-                snapshot.network_up_bps.map(|v| v > 0),
+                Some(snapshot.network_up_bps.map(|v| v > 0)),
                 ascii,
             ),
         ];
@@ -403,14 +442,14 @@ pub fn render_lines(
                 format_power_mw(snapshot.power_mw),
                 col_right,
                 Role::Power,
-                snapshot.power_mw.map(|v| v > 0),
+                None,
                 ascii,
             ),
         ];
 
         if breakpoint == Breakpoint::Wide {
             let left = system;
-            let right = join_sections(vec![disk, network, power], gap);
+            let right = join_sections(vec![disk, network, power], group_gap);
             let rows = left.len().max(right.len());
             let divider = format!(" {vert} ");
             (0..rows)
@@ -425,7 +464,7 @@ pub fn render_lines(
                 })
                 .collect()
         } else {
-            join_sections(vec![system, disk, network, power], gap)
+            join_sections(vec![system, disk, network, power], group_gap)
         }
     };
 
@@ -438,62 +477,41 @@ pub fn render_lines(
     };
     let footer = Line::new(vec![seg(footer_text, Role::Muted)]);
 
-    // Spacious blocks first (wide/medium), then compact; within each, the
-    // widest group gap that still fits the height.
+    // Density is fixed, never stretched: at most one blank between
+    // metrics and at most two between groups, the same rhythm in both
+    // columns. Candidates only tighten when the height demands it.
+    // Wide with gap 1/1 makes both columns exactly 10 rows.
     let spacious_allowed = breakpoint != Breakpoint::Narrow;
-    // Taller terminals widen the group gap (capped at 3) and then spread
-    // any remaining rows above/below the content inside the panel, so
-    // the space is distributed instead of pooling under a small box.
-    let candidates: &[(bool, usize)] = if spacious_allowed {
+    let candidates: &[(bool, usize, usize)] = if spacious_allowed {
         &[
-            (true, 3),
-            (true, 2),
-            (true, 1),
-            (true, 0),
-            (false, 1),
-            (false, 0),
+            (true, 1, 1),
+            (true, 0, 1),
+            (true, 0, 0),
+            (false, 0, 1),
+            (false, 0, 0),
         ]
     } else {
-        &[(false, 2), (false, 1), (false, 0)]
+        &[(false, 0, 1), (false, 0, 0)]
     };
-    let mut content = build(false, 0);
-    for &(spacious, gap) in candidates {
-        let candidate = build(spacious, gap);
-        // border + header + footer + border, plus a blank under the
-        // header and above the footer when there is room for both.
-        if candidate.len() + 6 <= height {
-            content = candidate;
-            break;
-        }
+    let mut content = build(false, 0, 0);
+    for &(spacious, metric_gap, group_gap) in candidates {
+        let candidate = build(spacious, metric_gap, group_gap);
         if candidate.len() + 4 <= height {
             content = candidate;
             break;
         }
         content = candidate;
     }
+    // One blank under the header and above the footer when it fits.
+    // The panel is exactly as tall as its content; draw() centres it in
+    // a taller terminal instead of stretching void inside the border.
     let breathing = content.len() + 6 <= height;
-    // Panel fills the terminal height (one row margin top/bottom) when
-    // there is room; leftover rows split above/below the content.
-    let base = content.len() + 4 + if breathing { 2 } else { 0 };
-    // Cap the in-panel padding: beyond a few rows the panel simply
-    // centres, so leftover space splits evenly around it instead of
-    // becoming a void under the header.
-    let target = if height >= 18 {
-        height.saturating_sub(2).min(base + 4).max(base).min(height)
-    } else {
-        base.min(height)
-    };
-    let extra = target.saturating_sub(base);
-    let pad_top = extra / 2;
-    let pad_bottom = extra - pad_top;
 
     let mut lines = vec![border_line(tl, tr), frame(header)];
     if breathing {
         lines.push(frame(Line::default()));
     }
-    lines.extend((0..pad_top).map(|_| frame(Line::default())));
     lines.extend(content.into_iter().map(frame));
-    lines.extend((0..pad_bottom).map(|_| frame(Line::default())));
     if breathing {
         lines.push(frame(Line::default()));
     }
@@ -657,12 +675,19 @@ fn draw(
             let text: String = segment.text.chars().take(remaining).collect();
             remaining -= text.chars().count();
             if color {
-                stdout.queue(SetForegroundColor(role_color(segment.role)))?;
+                if segment.background {
+                    stdout.queue(SetBackgroundColor(role_color(segment.role)))?;
+                } else {
+                    stdout.queue(SetForegroundColor(role_color(segment.role)))?;
+                }
                 if segment.bold {
                     stdout.queue(SetAttribute(Attribute::Bold))?;
                 }
             }
             stdout.queue(Print(text))?;
+            if color && segment.background {
+                stdout.queue(ResetColor)?;
+            }
             if color && segment.bold {
                 stdout.queue(SetAttribute(Attribute::NormalIntensity))?;
             }
@@ -841,7 +866,14 @@ mod tests {
         let cpu = lines.iter().position(|l| l.contains("CPU")).unwrap();
         assert!(lines[cpu].contains("12.3% │"));
         let bar_row = &lines[cpu + 1];
-        assert!(bar_row.contains('█') && bar_row.contains('─'));
+        assert!(bar_row.contains('─'));
+        // Fill is background spaces, not segmented block glyphs.
+        let bar_line = &render_lines(&sample_snapshot(), 2, false, 90, 24, false)[cpu + 1];
+        assert!(bar_line
+            .segments
+            .iter()
+            .any(|s| s.background && s.role == Role::Cpu));
+        assert!(!bar_row.contains('█'));
         assert_eq!(bar_row.chars().count(), 76);
         assert!(all.contains("↓ Download") && all.contains("1.0 MiB/s │"));
     }
@@ -940,7 +972,18 @@ mod tests {
         assert_eq!(dot_of("Write").role, Role::Muted);
         assert!(!dot_of("Write").bold);
         assert_eq!(dot_of("Upload").text, "○");
-        assert_eq!(dot_of("System").role, Role::Power);
+        // Power carries no activity dot; its label still aligns.
+        let system = lines.iter().find(|l| l.plain().contains("System")).unwrap();
+        assert!(!system
+            .segments
+            .iter()
+            .any(|s| s.text == "●" || s.text == "○"));
+        let col = |needle: &str| {
+            let line = lines.iter().find(|l| l.plain().contains(needle)).unwrap();
+            let plain = line.plain();
+            plain[..plain.find(needle).unwrap()].chars().count()
+        };
+        assert_eq!(col("System"), col("Read"));
         // ASCII equivalents.
         let ascii = plain(&render_lines(&snap, 2, false, 90, 24, true)).join("\n");
         assert!(ascii.contains("*   Read"), "{ascii}");
@@ -949,13 +992,29 @@ mod tests {
     }
 
     #[test]
-    fn tall_terminal_distributes_space() {
-        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 40, false));
-        // Gap widens and padding splits above/below; panel grows but
-        // does not stretch into a void on very tall terminals.
-        assert_eq!(lines.len(), 24);
-        let footer = lines.iter().position(|l| l.contains("q quit")).unwrap();
-        assert_eq!(footer, lines.len() - 2);
+    fn tall_terminal_panel_fits_content() {
+        // 119x30 (Khan's screenshot) and taller: the panel stays
+        // content-height and is centred by draw(), with no void rows
+        // inside the border and gaps of at most one blank in wide.
+        for height in [30u16, 40] {
+            let lines = plain(&render_lines(
+                &sample_snapshot(),
+                2,
+                false,
+                119,
+                height,
+                false,
+            ));
+            assert_eq!(lines.len(), 16, "height {height}");
+            let blank = |l: &String| l.trim_matches(|c| c == '│' || c == ' ').is_empty();
+            let mut run = 0;
+            for line in &lines {
+                run = if blank(line) { run + 1 } else { 0 };
+                assert!(run <= 1, "void of {run} blanks at height {height}");
+            }
+            let footer = lines.iter().position(|l| l.contains("q quit")).unwrap();
+            assert_eq!(footer, lines.len() - 2);
+        }
         let short = plain(&render_lines(&sample_snapshot(), 2, false, 120, 14, false));
         assert!(short.len() <= 14);
     }
