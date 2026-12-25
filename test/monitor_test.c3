@@ -117,8 +117,9 @@ fn void test_render_frame_smoke() @test
 	assert(f.contains("SoC Die "));
 	assert(f.contains("scale 0–100 °C"));
 	assert(f.contains("bars: share of SoC"));
+	assert(f.contains("6m "));
 	assert(f.contains("compact"));
-	assert(f.contains("refresh 2s"));
+	assert(f.contains("refresh 2s · therm/power 6s"));
 	// Count rendered rows (newlines + 1): must fit inside 30 rows with zero scroll!
 	long nl30 = 0;
 	foreach (char c : f) { if (c == '\n') nl30++; }
@@ -138,9 +139,10 @@ fn void test_render_frame_smoke() @test
 	assert(cf.contains("M4 Monitor"));
 	assert(cf.contains("CPU   "));
 	assert(cf.contains("GPU   "));
+	assert(cf.contains("· mem "));
 	assert(cf.contains("Memory"));
-	assert(cf.contains("Disk"));
 	assert(cf.contains("Network"));
+	assert(cf.contains("Disk"));
 	assert(cf.contains("Thermal"));
 	assert(cf.contains("· GPU "));
 	assert(cf.contains("Power "));
@@ -148,6 +150,7 @@ fn void test_render_frame_smoke() @test
 	assert(cf.contains("· Life "));
 	assert(cf.contains("written"));
 	assert(cf.contains("wear ") == false);
+	assert(cf.contains("°C") == false);
 	assert(cf.contains("full"));
 
 	// Auto-compact when terminal height < 24 or width < 56 (36x12 & 48x14 split panes)

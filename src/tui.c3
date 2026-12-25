@@ -339,9 +339,9 @@ fn Line bar_line(TuiState* s, String label, long permille, uint hex, String valu
 	return l;
 }
 
-fn Line spark_line(TuiState* s, History* h, uint hex, long inner_w, String tag)
+fn Line spark_line(TuiState* s, History* h, uint hex, long inner_w, long sample_s, String tag)
 {
-	String label = string::tformat("%dm%s ", s.interval_s, tag);
+	String label = string::tformat("%dm%s ", sample_s, tag);
 	long avail = inner_w - utf8_cols(label) - 1;
 	long spark_w = avail > 4 ? avail : 4;
 	String spark = spark_block(h.view(), spark_w, s.ascii);
@@ -350,7 +350,7 @@ fn Line spark_line(TuiState* s, History* h, uint hex, long inner_w, String tag)
 	DString base = dstring::temp_with_capacity((sz)(missing * 3));
 	base.append_string_repeat(s.ascii ? "." : "·", (sz)missing);
 
-	Line l = line_new();
+	Line l = line_bounded(inner_w);
 	l.dim(s, label);
 	if (missing > 0) l.trk(s, base.str_view());
 	l.acc(s, hex, false, spark);
@@ -375,7 +375,7 @@ fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 		? string::tformat("%s  P:%s E:%s", cpu,
 			pad_left(format_percent_x10(s.snap.cpu_p_x10), 5),
 			pad_left(format_percent_x10(s.snap.cpu_e_x10), 5))
-		: string::tformat("%s  (%d logical)", cpu, s.snap.cpus);
+		: string::tformat("%s  (%d CPUs)", cpu, s.snap.cpus);
 	long bar_w = inner_w > 28 ? inner_w - 28 : 8;
 	p.add(bar_line(s, "", s.snap.cpu_x10, INK_CPU, suffix, bar_w));
 
@@ -431,7 +431,7 @@ fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 			}
 		}
 	}
-	if (detailed) p.add(spark_line(s, &s.history, INK_CPU, inner_w, ""));
+	if (detailed) p.add(spark_line(s, &s.history, INK_CPU, inner_w, s.interval_s, ""));
 	return p;
 }
 
@@ -449,7 +449,7 @@ fn Panel build_gpu(TuiState* s, bool detailed, long inner_w)
 		: gpu;
 	long bar_w = has_rt ? (inner_w > 28 ? inner_w - 28 : 8) : (inner_w > 22 ? inner_w - 22 : 8);
 	p.add(bar_line(s, "", s.snap.gpu_x10, INK_GPU, suffix, bar_w));
-	if (detailed) p.add(spark_line(s, &s.gpu_history, INK_GPU, inner_w, ""));
+	if (detailed) p.add(spark_line(s, &s.gpu_history, INK_GPU, inner_w, s.interval_s, ""));
 	return p;
 }
 
@@ -460,14 +460,14 @@ fn Panel build_memory(TuiState* s, bool detailed, long inner_w)
 	String val = string::tformat("%s / %s", format_bytes(s.snap.mem_used), format_bytes(s.snap.total_memory));
 	p.add(bar_line(s, "", pm, INK_MEM, val, inner_w > 22 ? inner_w - 22 : 8));
 
-	Line l1 = line_new();
+	Line l1 = line_bounded(inner_w);
 	l1.dim(s, "app "); l1.val(s, format_bytes(s.snap.mem_app));
 	l1.dim(s, "  wired "); l1.val(s, format_bytes(s.snap.mem_wired));
 	l1.dim(s, inner_w < 48 ? "  comp " : "  compressed "); l1.val(s, format_bytes(s.snap.mem_compressed));
 	p.add(l1);
 	if (detailed)
 	{
-		Line l2 = line_new();
+		Line l2 = line_bounded(inner_w);
 		l2.dim(s, "cache "); l2.val(s, format_bytes(s.snap.mem_cache));
 		l2.dim(s, "  free "); l2.val(s, format_bytes(s.snap.mem_free));
 		p.add(l2);
@@ -479,7 +479,7 @@ fn Line iface_line(TuiState* s, String label, String name, String ip, long down,
 {
 	String dn = s.ascii ? "v" : "↓";
 	String up_s = s.ascii ? "^" : "↑";
-	Line l = line_new();
+	Line l = line_bounded(inner_w);
 	if (name.len == 0)
 	{
 		l.dim(s, pad_right(label, 6));
@@ -532,7 +532,7 @@ fn Panel build_network(TuiState* s, bool detailed, long inner_w)
 	l2.dim(s, string::tformat("  %s ", up_s)); l2.val(s, format_bytes(s.snap.net_sess_up));
 	p.add(l2);
 
-	if (detailed) p.add(spark_line(s, &s.net_history, INK_NET, inner_w, s.ascii ? " v" : " ↓"));
+	if (detailed) p.add(spark_line(s, &s.net_history, INK_NET, inner_w, s.interval_s, s.ascii ? " v" : " ↓"));
 	p.add(iface_line(s, "Eth", s.snap.eth_name(), s.snap.eth_ip(), s.snap.eth_down, s.snap.eth_up, inner_w));
 	p.add(iface_line(s, "Wi-Fi", s.snap.wifi_name(), s.snap.wifi_ip(), s.snap.wifi_down, s.snap.wifi_up, inner_w));
 	return p;
@@ -617,13 +617,13 @@ fn Panel build_power(TuiState* s, bool detailed, long inner_w)
 {
 	Panel p = panel_new("Power", "bars: share of SoC", INK_POWER);
 
-	Line l1 = line_new();
+	Line l1 = line_bounded(inner_w);
 	l1.dim(s, "System "); l1.pri(s, format_watts_mw(s.snap.power_system));
 	l1.dim(s, "  Adapter "); l1.pri(s, format_watts_mw(s.snap.power_adapter));
 	l1.dim(s, "  SoC "); l1.pri(s, format_watts_mw(s.snap.soc_package));
 	p.add(l1);
 
-	if (detailed) p.add(spark_line(s, &s.power_history, INK_POWER, inner_w, ""));
+	if (detailed) p.add(spark_line(s, &s.power_history, INK_POWER, inner_w, 6, ""));
 	long bw = inner_w > 24 ? inner_w - 24 : 8;
 	p.add(bar_line(s, "CPU    ", permille_of(s.snap.soc_cpu, s.snap.soc_package), INK_POWER, format_watts_mw(s.snap.soc_cpu), bw));
 	p.add(bar_line(s, "GPU    ", permille_of(s.snap.soc_gpu, s.snap.soc_package), INK_POWER, format_watts_mw(s.snap.soc_gpu), bw));
@@ -749,10 +749,10 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	long top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
 	for (long t = 0; t < top_pad; t++) frame.append_string("\x1b[K\r\n");
 
-	// Header (strictly bounded to content_w)
-	String meta = content_w >= 48
-		? string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s)
-		: string::tformat("up %s%s%ds", up, sep, s.interval_s);
+	// Header (strictly bounded to content_w; refresh interval lives in footer)
+	String meta = content_w >= 44
+		? string::tformat("load %s%sup %s", load, sep, up)
+		: string::tformat("up %s", up);
 	Line hdr = line_bounded(content_w);
 	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
 	hdr.acc(s, INK_CPU, true, "M4 Monitor");
@@ -772,7 +772,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	frame.append_string(hdr.buf.str_view());
 	frame.append_string("\x1b[K\r\n");
 
-	// Single compact card (8 concise rows, every row bounded to inner_w)
+	// Single compact card (8 concise rows in same order as full mode, bounded to inner_w)
 	Panel card;
 
 	// 1. CPU
@@ -801,9 +801,9 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 		r_gpu.dim(s, "  R:"); r_gpu.val(s, pad_left(format_percent_x10(s.snap.gpu_renderer_x10), 5));
 		r_gpu.dim(s, " T:"); r_gpu.val(s, pad_left(format_percent_x10(s.snap.gpu_tiler_x10), 5));
 	}
-	if (s.snap.gpu_mem_in_use >= 0 && inner_w >= 54)
+	if (s.snap.gpu_mem_in_use >= 0 && inner_w >= 58)
 	{
-		r_gpu.dim(s, sep); r_gpu.val(s, format_bytes(s.snap.gpu_mem_in_use));
+		r_gpu.dim(s, string::tformat("%smem ", sep)); r_gpu.val(s, format_bytes(s.snap.gpu_mem_in_use));
 	}
 	card.add(r_gpu);
 
@@ -820,20 +820,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_mem);
 
-	// 4. Storage capacity + Disk I/O clearly separated
-	long rpm = permille_of(s.snap.root_used, s.snap.root_total);
-	Line r_dsk = line_bounded(inner_w);
-	r_dsk.acc(s, INK_DISK, true, "Disk    ");
-	r_dsk.bar(s, rpm, storage_hex(rpm), bar_w);
-	r_dsk.pri(s, string::tformat(" %s / %s", format_bytes(s.snap.root_used), format_bytes(s.snap.root_total)));
-	if (inner_w >= 62)
-	{
-		r_dsk.dim(s, string::tformat("%sread ", sep)); r_dsk.val(s, format_rate(s.snap.disk_read));
-		r_dsk.dim(s, " write "); r_dsk.val(s, format_rate(s.snap.disk_write));
-	}
-	card.add(r_dsk);
-
-	// 5. Network (explicitly labeled Total so users know it's aggregate, not single-iface)
+	// 4. Network (matches full-mode order: CPU -> GPU -> Memory -> Network -> Disk)
 	Line r_net = line_bounded(inner_w);
 	r_net.acc(s, INK_NET, true, "Network ");
 	if (inner_w >= 66 && s.snap.eth_name_len > 0 && s.snap.wifi_name_len > 0)
@@ -860,6 +847,19 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 		r_net.pri(s, format_rate(s.snap.net_up));
 	}
 	card.add(r_net);
+
+	// 5. Disk (Storage capacity + I/O)
+	long rpm = permille_of(s.snap.root_used, s.snap.root_total);
+	Line r_dsk = line_bounded(inner_w);
+	r_dsk.acc(s, INK_DISK, true, "Disk    ");
+	r_dsk.bar(s, rpm, storage_hex(rpm), bar_w);
+	r_dsk.pri(s, string::tformat(" %s / %s", format_bytes(s.snap.root_used), format_bytes(s.snap.root_total)));
+	if (inner_w >= 62)
+	{
+		r_dsk.dim(s, string::tformat("%sread ", sep)); r_dsk.val(s, format_rate(s.snap.disk_read));
+		r_dsk.dim(s, " write "); r_dsk.val(s, format_rate(s.snap.disk_write));
+	}
+	card.add(r_dsk);
 
 	// 6. Thermal + Fan (consistent separators and explicit GPU label)
 	Line r_thm = line_bounded(inner_w);
@@ -888,7 +888,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_pwr);
 
-	// 8. SMART (explicit Life and W for written TBW)
+	// 8. SMART (same compact temperature format as Thermal row)
 	Line r_smt = line_bounded(inner_w);
 	String st = s.snap.smart_status_ok < 0 ? "--" : (s.snap.smart_status_ok == 1 ? "OK" : "WARNING");
 	uint sh = s.snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
@@ -897,7 +897,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	r_smt.acc(s, sh, s.snap.smart_status_ok == 0, st);
 	r_smt.dim(s, string::tformat("%sLife ", sep)); r_smt.val(s, life);
 	r_smt.dim(s, string::tformat("%swritten ", sep)); r_smt.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
-	r_smt.dim(s, sep); r_smt.val(s, format_temp_x10(s.snap.smart_temp_c_x10, s.ascii));
+	r_smt.dim(s, sep); r_smt.val(s, compact_temp(s.snap.smart_temp_c_x10, s.ascii));
 	card.add(r_smt);
 
 	ColLines box;
@@ -984,12 +984,10 @@ fn String render_frame(TuiState* s, long width, long height)
 	DString frame = dstring::temp_with_capacity(16384);
 	frame.append_string("\x1b[?2026h\x1b[H");
 
-	// Header (strictly bounded to content_w so paused 100-col header never wraps)
-	String meta = wide && content_w >= 110
-		? string::tformat("load %s%suptime %s%srefresh %ds (therm/power 6s)%s%d CPUs", load, sep, up, sep, s.interval_s, sep, s.snap.cpus)
-		: (wide
-			? string::tformat("load %s%suptime %s%srefresh %ds%s%d CPUs", load, sep, up, sep, s.interval_s, sep, s.snap.cpus)
-			: string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s));
+	// Header (strictly bounded to content_w; refresh interval lives in footer)
+	String meta = wide
+		? string::tformat("load %s%suptime %s%s%d CPUs", load, sep, up, sep, s.snap.cpus)
+		: string::tformat("load %s%sup %s", load, sep, up);
 	Line hdr = line_bounded(content_w);
 	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
 	hdr.acc(s, INK_CPU, true, "M4 Monitor");
@@ -1001,7 +999,7 @@ fn String render_frame(TuiState* s, long width, long height)
 		hdr.cols += hgap;
 		hdr.dim(s, meta);
 	}
-	else
+	else if (content_w - hdr.cols > 4)
 	{
 		hdr.dim(s, string::tformat("%s%s", sep, meta));
 	}
@@ -1089,18 +1087,24 @@ fn String render_frame(TuiState* s, long width, long height)
 		}
 	}
 
-	// Footer
+	// Footer (strictly bounded to content_w, matching compact mode)
 	String phint = s.paused ? "resume" : "pause";
-	String fright = s.paused ? "paused" : string::tformat("refresh %ds", s.interval_s);
-	Line ftr = line_new();
+	String fright = s.paused ? "paused" : string::tformat("refresh %ds%stherm/power 6s", s.interval_s, sep);
+	Line ftr = line_bounded(content_w);
 	ftr.acc(s, INK_KEY, true, "q"); ftr.dim(s, string::tformat(" quit%s", sep));
 	ftr.acc(s, INK_KEY, true, "c"); ftr.dim(s, string::tformat(" compact%s", sep));
 	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
 	ftr.acc(s, INK_KEY, true, "+/-"); ftr.dim(s, " interval");
 	long fgap = content_w - ftr.cols - utf8_cols(fright);
+	if (fgap <= 1 && !s.paused)
+	{
+		fright = string::tformat("refresh %ds", s.interval_s);
+		fgap = content_w - ftr.cols - utf8_cols(fright);
+	}
 	if (fgap > 1)
 	{
 		ftr.buf.append_char_repeat(' ', (sz)fgap);
+		ftr.cols += fgap;
 		ftr.dim(s, fright);
 	}
 	frame.append_char_repeat(' ', (sz)side_pad);
@@ -1111,7 +1115,7 @@ fn String render_frame(TuiState* s, long width, long height)
 	{
 		frame.append_string("\r\n");
 		frame.append_char_repeat(' ', (sz)side_pad);
-		Line dl = line_new();
+		Line dl = line_bounded(content_w);
 		dl.dim(s, string::tformat("diag mode %d: net %dms disk %dms therm %dms gpu %dms smart %dms classify x%d ip x%d wake %d skipped %d tick %d",
 			s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms,
 			s.classify_count, s.ip_count, s.wake_count, s.skipped, s.ticks));
