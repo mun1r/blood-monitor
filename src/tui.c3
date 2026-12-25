@@ -391,7 +391,7 @@ fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 			{
 				Line l = line_new();
 				uint lh = core_hex(s.snap.core_kinds[r]);
-				String lt = r < 10 ? string::tformat("%s%d  ", core_kind_tag(s.snap.core_kinds[r]), s.snap.core_slots[r])
+				String lt = s.snap.core_slots[r] < 10 ? string::tformat("%s%d  ", core_kind_tag(s.snap.core_kinds[r]), s.snap.core_slots[r])
 					: string::tformat("%s%d ", core_kind_tag(s.snap.core_kinds[r]), s.snap.core_slots[r]);
 				l.acc(s, lh, true, lt);
 				l.bar(s, s.snap.core_pcts[r], lh, cw);
@@ -400,7 +400,7 @@ fn Panel build_cpu(TuiState* s, bool detailed, bool tall, long inner_w)
 				if (ri < n)
 				{
 					uint rh = core_hex(s.snap.core_kinds[ri]);
-					String rt = ri < 10 ? string::tformat("  %s%d  ", core_kind_tag(s.snap.core_kinds[ri]), s.snap.core_slots[ri])
+					String rt = s.snap.core_slots[ri] < 10 ? string::tformat("  %s%d  ", core_kind_tag(s.snap.core_kinds[ri]), s.snap.core_slots[ri])
 						: string::tformat("  %s%d ", core_kind_tag(s.snap.core_kinds[ri]), s.snap.core_slots[ri]);
 					l.acc(s, rh, true, rt);
 					l.bar(s, s.snap.core_pcts[ri], rh, cw);
@@ -918,6 +918,11 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
 	ftr.acc(s, INK_KEY, true, "+/-"); ftr.dim(s, " interval");
 	long fgap = content_w - ftr.cols - utf8_cols(fright);
+	if (fgap <= 1 && !s.paused)
+	{
+		fright = string::tformat("refresh %ds", s.interval_s);
+		fgap = content_w - ftr.cols - utf8_cols(fright);
+	}
 	if (fgap > 1)
 	{
 		ftr.buf.append_char_repeat(' ', (sz)fgap);
@@ -979,11 +984,13 @@ fn String render_frame(TuiState* s, long width, long height)
 	DString frame = dstring::temp_with_capacity(16384);
 	frame.append_string("\x1b[?2026h\x1b[H");
 
-	// Header
-	String meta = wide
+	// Header (strictly bounded to content_w so paused 100-col header never wraps)
+	String meta = wide && content_w >= 110
 		? string::tformat("load %s%suptime %s%srefresh %ds (therm/power 6s)%s%d CPUs", load, sep, up, sep, s.interval_s, sep, s.snap.cpus)
-		: string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s);
-	Line hdr = line_new();
+		: (wide
+			? string::tformat("load %s%suptime %s%srefresh %ds%s%d CPUs", load, sep, up, sep, s.interval_s, sep, s.snap.cpus)
+			: string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s));
+	Line hdr = line_bounded(content_w);
 	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
 	hdr.acc(s, INK_CPU, true, "M4 Monitor");
 	if (s.paused) hdr.acc(s, INK_AMBER, true, " [PAUSED]");
@@ -991,6 +998,7 @@ fn String render_frame(TuiState* s, long width, long height)
 	if (hgap > 1)
 	{
 		hdr.buf.append_char_repeat(' ', (sz)hgap);
+		hdr.cols += hgap;
 		hdr.dim(s, meta);
 	}
 	else
@@ -1146,21 +1154,19 @@ fn int handle_key_byte(TuiState* s, long key)
 	if (key == 'c' || key == 'C')
 	{
 		bool auto_now = s.view_w > 0 && auto_compact_needed(s.view_w, s.view_h, s.diag);
-		if (auto_now && !s.compact && !s.force_full)
+		bool showing_compact = s.compact || (!s.force_full && auto_now);
+		if (showing_compact)
 		{
-			/* Currently auto-compact: 'c' is an explicit override to
-			 * full (may scroll in a short window; user asked). */
-			s.force_full = true;
-		}
-		else if (s.force_full)
-		{
-			s.force_full = false;
-			s.compact = true;
+			/* Explicitly show full (override auto-compact if needed). */
+			s.compact = false;
+			s.force_full = auto_now;
 		}
 		else
 		{
-			s.compact = !s.compact;
-			if (!s.compact) s.force_full = false;
+			/* Return to compact; when auto_now is active, clear force_full
+			 * instead of pinning compact so resizing larger restores full. */
+			s.force_full = false;
+			s.compact = !auto_now;
 		}
 		return 1;
 	}

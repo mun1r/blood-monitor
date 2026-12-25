@@ -25,15 +25,16 @@ fi
 EXTRA_ARGS=""
 if [ "$(uname -s)" = "Darwin" ]; then
     # Align C objects and the final link on one deployment target so
-    # ld never warns "built for newer macOS than being linked".
-    # The SoC breakdown needs macOS 27 anyway; target it honestly.
-    MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-27.0}"
+    # ld never warns "built for newer macOS than being linked", while
+    # staying runnable on macOS 15/26 as well as macOS 27+.
+    HOST_MACOS_MAJOR="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)"
+    MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-${HOST_MACOS_MAJOR:-15}.0}"
     export MACOSX_DEPLOYMENT_TARGET
-    EXTRA_ARGS="-z -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -z -framework -z IOKit -z -framework -z CoreFoundation -z -framework -z SystemConfiguration"
+    EXTRA_ARGS="--macos-min-version $MACOSX_DEPLOYMENT_TARGET -z -framework -z IOKit -z -framework -z CoreFoundation -z -framework -z SystemConfiguration"
 fi
 
 cd "$ROOT"
-./scripts/check-ffi.sh
+sh ./scripts/check-ffi.sh
 # shellcheck disable=SC2086
 "$C3C" test $EXTRA_ARGS
 # shellcheck disable=SC2086

@@ -24,7 +24,7 @@ Requires [C3](https://github.com/c3lang/c3c) **exactly `0.8.7`** (C3 is pre-1.0;
 ./install.sh
 ```
 
-`install.sh` verifies the c3c version, checks C3/C FFI declarations match (`scripts/check-ffi.sh`), runs `c3c test`, builds `m4-monitor` (`-O2`, linking `IOKit`, `CoreFoundation`, and `SystemConfiguration` on macOS), smoke-tests `--version`, and atomically installs to `~/.local/bin/m4-monitor`. On macOS the deployment target is **27.0** for both the C objects and the link (the SoC breakdown needs macOS 27), so the binary requires macOS 27+.
+`install.sh` verifies the c3c version, checks C3/C FFI declarations match (`scripts/check-ffi.sh`), runs `c3c test`, builds `m4-monitor` (`-O2`, linking `IOKit`, `CoreFoundation`, and `SystemConfiguration` on macOS), smoke-tests `--version`, and atomically installs to `~/.local/bin/m4-monitor`. On macOS the deployment target defaults to the host macOS major version (overridable via `MACOSX_DEPLOYMENT_TARGET`) so C objects and the final link align cleanly.
 
 ## Accuracy notes
 

@@ -211,14 +211,38 @@ fn void test_layout_fit_and_toggle() @test
 	assert(f.contains("█") == false);
 	assert(f.contains("?"));
 
-	// 'c' under auto-compact is an explicit override to full, then back.
+	// 'c' under auto-compact toggles cleanly every press without sticking.
 	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
 	assert(s.force_full == true);
+	assert(s.compact == false);
 	String full = m4_monitor::render_frame(&s, 80, 24);
 	assert(full.contains("Memory"));
 	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
 	assert(s.force_full == false);
-	assert(s.compact == true);
+	assert(s.compact == false);
+	// 3rd press goes straight back to full (no dead press).
+	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(s.force_full == true);
+	// Return to auto-compact, then resize larger -> restores full.
+	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(s.force_full == false && s.compact == false);
+	String wide_full = m4_monitor::render_frame(&s, 120, 31);
+	assert(wide_full.contains("compact"));
+
+	// 100-col paused full header must never overflow 100 columns.
+	s.paused = true;
+	s.snap.uptime = 12 * 86400 + 10 * 3600 + 30 * 60;
+	s.snap.load_1m_x100 = 154;
+	s.snap.load_5m_x100 = 159;
+	s.snap.load_15m_x100 = 164;
+	String w100 = m4_monitor::render_frame(&s, 100, 30);
+	assert(max_line_cols(w100) <= 100);
+	s.paused = false;
+
+	// Compact footer falls back to short refresh label in 64-col pane.
+	String n64 = m4_monitor::render_frame(&s, 64, 14);
+	assert(max_line_cols(n64) <= 64);
+	assert(n64.contains("refresh 2s"));
 
 	// Narrow widths: no line exceeds the terminal, numbers not cut.
 	s.compact = false;
