@@ -45,6 +45,12 @@ fn void test_cli_and_keys() @test
 	assert(s.paused == true);
 	assert(m4_monitor::handle_key_byte(&s, 'p') == 1);
 	assert(s.paused == false);
+	assert(m4_monitor::arg_action("--compact") == 16);
+	assert(m4_monitor::arg_action("-c") == 16);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(s.compact == true);
+	assert(m4_monitor::handle_key_byte(&s, 'C') == 1);
+	assert(s.compact == false);
 	assert(m4_monitor::handle_key_byte(&s, '-') == 1);
 	assert(s.interval_s == 1);
 	assert(m4_monitor::handle_key_byte(&s, '-') == 0);
@@ -99,5 +105,26 @@ fn void test_render_frame_smoke() @test
 	assert(f.contains("load 1.86 1.68 1.66"));
 	assert(f.contains("scale 0–100 °C"));
 	assert(f.contains("bars: share of SoC"));
+	assert(f.contains("compact"));
 	assert(f.contains("refresh 2s"));
+
+	// Explicit compact mode
+	s.compact = true;
+	String cf = m4_monitor::render_frame(&s, 80, 14);
+	assert(cf.contains("M4 Monitor"));
+	assert(cf.contains("CPU   "));
+	assert(cf.contains("GPU   "));
+	assert(cf.contains("Mem   "));
+	assert(cf.contains("Disk  "));
+	assert(cf.contains("Net   "));
+	assert(cf.contains("Therm "));
+	assert(cf.contains("Power "));
+	assert(cf.contains("SMART "));
+	assert(cf.contains("full"));
+
+	// Auto-compact when terminal height < 24 even if s.compact == false
+	s.compact = false;
+	String af = m4_monitor::render_frame(&s, 120, 16);
+	assert(af.contains("Therm "));
+	assert(af.contains("full"));
 }

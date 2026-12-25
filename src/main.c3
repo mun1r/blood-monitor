@@ -7,8 +7,9 @@ fn String help_text()
 {
 	return "m4-monitor - monitor sistem CLI/TUI untuk Mac mini M4 (C3 + sampler.c)\n\n"
 		"Penggunaan: m4-monitor [opsi]\n\n"
-		"Tanpa opsi: buka TUI (q/Q/Ctrl-C keluar, Space/p pause, +/- ubah interval).\n\n"
+		"Tanpa opsi: buka TUI (q/Q/Ctrl-C keluar, c compact/full, Space/p pause, +/- interval).\n\n"
 		"Opsi:\n"
+		"  --compact, -c       mode TUI kompak (1 kartu padat, cocok split pane)\n"
 		"  --snapshot          snapshot teks satu kali, lalu keluar\n"
 		"  --json              snapshot JSON satu kali, lalu keluar\n"
 		"  --interval <1..10>  interval refresh TUI dalam detik (default 2)\n"
@@ -46,6 +47,7 @@ fn int arg_action(String arg)
 	if (arg == "--help" || arg == "-h") return 13;
 	if (arg == "--version" || arg == "-V") return 14;
 	if (arg == "--interval") return 15;
+	if (arg == "--compact" || arg == "-c") return 16;
 	return -1;
 }
 
@@ -53,6 +55,7 @@ fn int main(String[] args)
 {
 	int mode = 0;
 	bool diag = false;
+	bool compact = false;
 	bool snapshot = false;
 	bool json = false;
 	long interval_s = 2;
@@ -79,6 +82,7 @@ fn int main(String[] args)
 		if (action == 12) { json = true; continue; }
 		if (action == 13) { io::print(help_text()); return 0; }
 		if (action == 14) { io::print(version_text()); return 0; }
+		if (action == 16) { compact = true; continue; }
 		if (action == 15)
 		{
 			if (i + 1 >= args.len)
@@ -107,7 +111,7 @@ fn int main(String[] args)
 		return 2;
 	}
 
-	if (!snapshot && !json) return run_tui(mode, diag, interval_s);
+	if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact);
 
 	// One-shot rates need a 1 s interval: prime counters, sleep, sample.
 	(void)sample_live(0, true);
