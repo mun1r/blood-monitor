@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "sampler.h"
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -151,6 +152,7 @@ int64_t probe_total_memory_bytes(void) {
 static int64_t cpu_core_count = 0;
 static int64_t cpu_core_x10[PROBE_MAX_CORES];
 static uint8_t cpu_core_kind[PROBE_MAX_CORES];
+static int64_t cpu_core_slot[PROBE_MAX_CORES];
 static int64_t cpu_p_count = 0, cpu_e_count = 0;
 static int64_t cpu_p_avg_x10 = -1, cpu_e_avg_x10 = -1;
 
@@ -232,16 +234,19 @@ static uint8_t read_cf_cluster_kind(CFTypeRef ref) {
 /* Read authoritative per-logical-CPU E/P cluster mapping once from
  * IODeviceTree:/cpus. Array order is never assumed; conflicting claims
  * degrade to PROBE_CORE_UNKNOWN. */
+static double cpu_topo_last_try = -1000.0;
 static void load_apple_cpu_topology(void) {
     if (cpu_topo_loaded) return;
-    cpu_topo_loaded = 1;
+    double topo_now = now_seconds();
+    if (topo_now >= 0 && topo_now - cpu_topo_last_try < 60.0) return;
+    cpu_topo_last_try = topo_now;
     memset(slot_kind_map, PROBE_CORE_UNKNOWN, sizeof(slot_kind_map));
     uint8_t claimed[PROBE_MAX_CORES] = {0};
     uint8_t ambiguous[PROBE_MAX_CORES] = {0};
 
     io_registry_entry_t cpus =
         IORegistryEntryFromPath(PROBE_CPU_IO_PORT, "IODeviceTree:/cpus");
-    if (cpus == IO_OBJECT_NULL) return;
+    if (cpus == IO_OBJECT_NULL) return; /* retry in 60 s, not never */
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &iter) ==
             KERN_SUCCESS &&
@@ -271,6 +276,8 @@ static void load_apple_cpu_topology(void) {
         IOObjectRelease(iter);
     }
     IOObjectRelease(cpus);
+    for (int i = 0; i < PROBE_MAX_CORES; i++)
+        if (claimed[i]) { cpu_topo_loaded = 1; break; }
 }
 
 int64_t probe_cpu_percent_x10(void) {
@@ -323,6 +330,7 @@ int64_t probe_cpu_percent_x10(void) {
         }
         uint8_t kind = slot < PROBE_MAX_CORES ? slot_kind_map[slot] : PROBE_CORE_UNKNOWN;
         cpu_core_kind[i] = kind;
+        cpu_core_slot[i] = (int64_t)slot;
         if (kind == PROBE_CORE_P) cpu_p_count++;
         else if (kind == PROBE_CORE_E) cpu_e_count++;
     }
@@ -337,8 +345,7 @@ int64_t probe_cpu_percent_x10(void) {
         int prev_max = (int)(prev_info_count / CPU_STATE_MAX);
         int safe = safe_curr < prev_max ? safe_curr : prev_max;
         double busy = 0.0, total = 0.0;
-        double p_sum = 0.0, e_sum = 0.0;
-        int p_n = 0, e_n = 0;
+        double p_busy = 0.0, p_total = 0.0, e_busy = 0.0, e_total = 0.0;
         for (int i = 0; i < safe; i++) {
             int off = CPU_STATE_MAX * i;
             double user = (double)((uint32_t)info[off + CPU_STATE_USER] -
@@ -358,8 +365,8 @@ int64_t probe_cpu_percent_x10(void) {
                 if (cp < 0.0) cp = 0.0;
                 if (cp > 1000.0) cp = 1000.0;
                 cpu_core_x10[i] = (int64_t)(cp + 0.5);
-                if (cpu_core_kind[i] == PROBE_CORE_P) { p_sum += cp; p_n++; }
-                else if (cpu_core_kind[i] == PROBE_CORE_E) { e_sum += cp; e_n++; }
+                if (cpu_core_kind[i] == PROBE_CORE_P) { p_busy += cb; p_total += ct; }
+                else if (cpu_core_kind[i] == PROBE_CORE_E) { e_busy += cb; e_total += ct; }
             }
         }
         vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
@@ -370,8 +377,9 @@ int64_t probe_cpu_percent_x10(void) {
             if (pct > 1000.0) pct = 1000.0;
             result = (int64_t)(pct + 0.5);
         }
-        if (p_n > 0) cpu_p_avg_x10 = (int64_t)(p_sum / (double)p_n + 0.5);
-        if (e_n > 0) cpu_e_avg_x10 = (int64_t)(e_sum / (double)e_n + 0.5);
+        /* Cluster averages are tick-weighted, same definition as total. */
+        if (p_total > 0.0) cpu_p_avg_x10 = (int64_t)(p_busy / p_total * 1000.0 + 0.5);
+        if (e_total > 0.0) cpu_e_avg_x10 = (int64_t)(e_busy / e_total * 1000.0 + 0.5);
     }
     prev_info = info;
     prev_info_count = num_info;
@@ -447,7 +455,7 @@ int64_t probe_cpu_percent_x10(void) {
     cpu_core_count = ncores;
     cpu_p_count = 0;
     cpu_e_count = 0;
-    for (int i = 0; i < ncores; i++) cpu_core_kind[i] = PROBE_CORE_UNKNOWN;
+    for (int i = 0; i < ncores; i++) { cpu_core_kind[i] = PROBE_CORE_UNKNOWN; cpu_core_slot[i] = i; }
     clear_cpu_core_pcts();
     int64_t result = -1;
     if (have_prev && total > prev_total && busy >= prev_busy) {
@@ -484,14 +492,17 @@ int64_t probe_cpu_p_avg_x10(void) { return cpu_p_avg_x10; }
 int64_t probe_cpu_e_avg_x10(void) { return cpu_e_avg_x10; }
 
 int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
-                             uint8_t *out_kind, size_t kind_len) {
+                             uint8_t *out_kind, size_t kind_len,
+                             int64_t *out_slot, size_t slot_len) {
     int64_t n = cpu_core_count;
     if (n < 0) n = 0;
     if ((size_t)n > x10_len) n = (int64_t)x10_len;
     if ((size_t)n > kind_len) n = (int64_t)kind_len;
+    if ((size_t)n > slot_len) n = (int64_t)slot_len;
     for (int64_t i = 0; i < n; i++) {
         out_x10[i] = cpu_core_x10[i];
         out_kind[i] = cpu_core_kind[i];
+        out_slot[i] = cpu_core_slot[i];
     }
     return n;
 }
@@ -589,6 +600,7 @@ typedef struct {
     uint64_t fin_in, fin_out;
     double prev_time;
     int has_baseline;
+    int rebase_next; /* wake: exclude sleep gap from session totals */
 } ProbeCounterState;
 typedef struct { uint64_t id, in, out; } ProbeSample;
 
@@ -610,6 +622,11 @@ static int counter_update(ProbeCounterState *st, const ProbeSample *samples,
                           uint64_t *sess_in, uint64_t *sess_out) {
     *rate_in = *rate_out = -1;
     double elapsed = st->has_baseline ? now - st->prev_time : 0.0;
+    /* Pause/sleep gap >15 s: finalize the segment at the last seen
+     * counters and rebase at the current sample, so bytes transferred
+     * while paused/asleep never enter session totals. */
+    int gap_rebase = st->rebase_next || (st->has_baseline && elapsed > 15.0);
+    st->rebase_next = 0;
     int set_changed = (n != st->count);
     int reset = 0;
     uint64_t delta_in = 0, delta_out = 0;
@@ -645,6 +662,15 @@ static int counter_update(ProbeCounterState *st, const ProbeSample *samples,
         }
         e->seen = 1;
         e->rate_in = e->rate_out = -1;
+        if (gap_rebase) {
+            if (e->prev_in >= e->base_in)
+                st->fin_in = sat_add(st->fin_in, e->prev_in - e->base_in);
+            if (e->prev_out >= e->base_out)
+                st->fin_out = sat_add(st->fin_out, e->prev_out - e->base_out);
+            e->base_in = e->prev_in = samples[s].in;
+            e->base_out = e->prev_out = samples[s].out;
+            continue;
+        }
         if (samples[s].in < e->prev_in) {
             reset = 1;
             if (e->prev_in >= e->base_in)
@@ -765,7 +791,7 @@ static void refresh_root_capacity(double now) {
     if (total <= 0 || avail < 0 || avail > total) return;
     root_total = clamp_i64((uint64_t)total);
     root_avail = clamp_i64((uint64_t)avail);
-    root_used = root_total - root_avail; /* df-style: total - available */
+    root_used = root_total - root_avail; /* df-style; includes APFS purgeable */
 }
 
 /* IPv4 per interface name via getifaddrs (portable). Cadence-limited
@@ -777,7 +803,10 @@ static void refresh_root_capacity(double now) {
 #include <sys/socket.h>
 static void refresh_ips(void) {
     struct ifaddrs *list = NULL;
-    if (getifaddrs(&list) != 0 || !list) return;
+    if (getifaddrs(&list) != 0 || !list) {
+        eth_ip[0] = wifi_ip[0] = '\0'; /* never show a stale IP */
+        return;
+    }
     char eth_best[64] = "", wifi_best[64] = "";
     int eth_ll = 1, wifi_ll = 1;
     for (struct ifaddrs *p = list; p; p = p->ifa_next) {
@@ -808,6 +837,41 @@ typedef struct {
     int type; /* 1 eth 2 wifi 3 other physical */
 } NetIface;
 
+#if defined(__APPLE__)
+#include <SystemConfiguration/SystemConfiguration.h>
+/* Default-route primary interface via SCDynamicStore, cached 30 s.
+ * Returns NULL when unknown (selection falls back to lowest name). */
+static char primary_iface[32] = "";
+static double primary_iface_expiry = -1000.0;
+static const char *primary_interface_name(double now) {
+    if (now < primary_iface_expiry)
+        return primary_iface[0] ? primary_iface : NULL;
+    primary_iface_expiry = now + 30.0;
+    primary_iface[0] = '\0';
+    SCDynamicStoreRef store =
+        SCDynamicStoreCreate(NULL, CFSTR("m4-monitor"), NULL, NULL);
+    if (!store) return NULL;
+    CFDictionaryRef dict = SCDynamicStoreCopyValue(
+        store, CFSTR("State:/Network/Global/IPv4"));
+    CFRelease(store);
+    if (!dict) return NULL;
+    if (CFGetTypeID(dict) == CFDictionaryGetTypeID()) {
+        CFStringRef name = (CFStringRef)CFDictionaryGetValue(
+            dict, CFSTR("PrimaryInterface"));
+        if (name && CFGetTypeID(name) == CFStringGetTypeID())
+            CFStringGetCString(name, primary_iface, sizeof(primary_iface),
+                               kCFStringEncodingUTF8);
+    }
+    CFRelease(dict);
+    return primary_iface[0] ? primary_iface : NULL;
+}
+#else
+static const char *primary_interface_name(double now) {
+    (void)now;
+    return NULL;
+}
+#endif
+
 static void publish_network(NetIface *ifaces, int n, double now) {
     ProbeSample samples[PROBE_MAX_ENTS];
     for (int i = 0; i < n; i++) {
@@ -821,17 +885,28 @@ static void publish_network(NetIface *ifaces, int n, double now) {
     net_sess_down = clamp_i64(si);
     net_sess_up = clamp_i64(so);
     net_available = n > 0;
-    /* pick eth/wifi by most traffic */
+    /* Pick eth/wifi deterministically: the default-route primary
+     * interface wins for its kind; otherwise the lowest BSD name
+     * (en0 before a dock's en5). Lifetime traffic is NOT used: a busy
+     * dock must not steal the Eth row from the primary interface. */
     int eth_idx = -1, wifi_idx = -1;
-    uint64_t eth_traf = 0, wifi_traf = 0;
+    const char *primary = primary_interface_name(now);
     for (int i = 0; i < n; i++) {
-        uint64_t traf = sat_add(ifaces[i].in, ifaces[i].out);
-        if (ifaces[i].type == 1 && (eth_idx < 0 || traf >= eth_traf)) {
-            eth_idx = i; eth_traf = traf;
-        }
-        if (ifaces[i].type == 2 && (wifi_idx < 0 || traf >= wifi_traf)) {
-            wifi_idx = i; wifi_traf = traf;
-        }
+        if (!primary || strcmp(ifaces[i].name, primary) != 0) continue;
+        if (ifaces[i].type == 1) eth_idx = i;
+        if (ifaces[i].type == 2) wifi_idx = i;
+    }
+    for (int i = 0; i < n; i++) {
+        if (ifaces[i].type == 1 && eth_idx < 0) eth_idx = i;
+        else if (ifaces[i].type == 1 &&
+                 strcmp(ifaces[i].name, ifaces[eth_idx].name) < 0 &&
+                 (!primary || strcmp(ifaces[eth_idx].name, primary) != 0))
+            eth_idx = i;
+        if (ifaces[i].type == 2 && wifi_idx < 0) wifi_idx = i;
+        else if (ifaces[i].type == 2 &&
+                 strcmp(ifaces[i].name, ifaces[wifi_idx].name) < 0 &&
+                 (!primary || strcmp(ifaces[wifi_idx].name, primary) != 0))
+            wifi_idx = i;
     }
     eth_down = eth_up = eth_sess_down = eth_sess_up = -1;
     wifi_down = wifi_up = wifi_sess_down = wifi_sess_up = -1;
@@ -1015,10 +1090,16 @@ int64_t probe_network_refresh(void) {
                 (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING) &&
                 m.ifm_index != 0) {
                 const char *name = cached_if_name(m.ifm_index, now);
-                if (name &&
-                    (strncmp(name, "en", 2) == 0 ||
-                     strncmp(name, "pdp_ip", 6) == 0)) {
-                    if (n < PROBE_MAX_ENTS) {
+                if (!name) {
+                    /* An up/running interface we cannot identify could
+                     * be eligible: refuse a partial total. */
+                    parse_ok = 0;
+                    break;
+                }
+                if (strncmp(name, "en", 2) == 0 ||
+                    strncmp(name, "pdp_ip", 6) == 0) {
+                    if (n >= PROBE_MAX_ENTS) { parse_ok = 0; break; }
+                    {
                         NetIface *f = &ifaces[n++];
                         strncpy(f->name, name, sizeof(f->name) - 1);
                         f->name[sizeof(f->name) - 1] = '\0';
@@ -1081,7 +1162,13 @@ int64_t probe_network_refresh(void) {
             "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
             &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],
             &v[8],&v[9],&v[10],&v[11],&v[12],&v[13],&v[14],&v[15]);
-        if (got < 9 || n >= PROBE_MAX_ENTS) continue;
+        if (got < 9) continue;
+        if (n >= PROBE_MAX_ENTS) { /* refuse partial total */
+            fclose(f);
+            net_available = 0; net_down = net_up = -1;
+            net_state.has_baseline = 0;
+            return 0;
+        }
         NetIface *fc = &ifaces[n++];
         strncpy(fc->name, name, sizeof(fc->name) - 1);
         fc->name[sizeof(fc->name) - 1] = '\0';
@@ -1970,6 +2057,7 @@ static int64_t soc_cpu_mw = -1, soc_gpu_mw = -1, soc_ane_mw = -1;
 static int64_t soc_dram_mw = -1, soc_dcs_mw = -1, soc_package_mw = -1;
 static int64_t diag_therm_ms = -1;
 static double last_therm_refresh = -1000.0;
+static int64_t therm_seq = 0; /* increments per real thermal/power sample */
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
@@ -2678,7 +2766,7 @@ static void ior_update(double now) {
     }
     double elapsed = now - ior_prev_time;
     CFDictionaryRef delta = NULL;
-    if (elapsed >= 0.5 && elapsed <= 60.0)
+    if (elapsed >= 0.5 && elapsed <= 15.0) /* never average across a pause */
         delta = ior_create_delta(ior_prev_sample, sample, NULL);
     CFRelease(ior_prev_sample);
     ior_prev_sample = sample;
@@ -2879,12 +2967,14 @@ static void handle_wake(void) {
     clear_cpu_core_pcts();
     /* Break rate continuity without erasing session byte totals. */
     net_state.has_baseline = 0;
+    net_state.rebase_next = 1;
     net_down = net_up = -1;
     eth_down = eth_up = wifi_down = wifi_up = -1;
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;
 
     disk_state.has_baseline = 0;
+    disk_state.rebase_next = 1;
     disk_read = disk_write = -1;
     last_disk_refresh = -1000.0;
     last_root_refresh = -1000.0;
@@ -2943,6 +3033,7 @@ int64_t probe_thermal_refresh(void) {
     last_therm_refresh = now;
 #if defined(__APPLE__)
     int ok = thermal_refresh_inner(now);
+    therm_seq++;
     double done = now_seconds();
     if (done >= now) diag_therm_ms = (int64_t)((done - now) * 1000.0);
     return ok ? 1 : 0;
@@ -2959,6 +3050,7 @@ int64_t probe_thermal_refresh_force(void) {
     last_therm_refresh = now;
 #if defined(__APPLE__)
     int ok = thermal_refresh_inner(now);
+    therm_seq++;
     double done = now_seconds();
     if (done >= now) diag_therm_ms = (int64_t)((done - now) * 1000.0);
     return ok ? 1 : 0;
@@ -2984,3 +3076,4 @@ int64_t probe_soc_dram_mw(void) { return soc_dram_mw; }
 int64_t probe_soc_dcs_mw(void) { return soc_dcs_mw; }
 int64_t probe_soc_package_mw(void) { return soc_package_mw; }
 int64_t probe_diag_therm_ms(void) { return diag_therm_ms; }
+int64_t probe_diag_therm_seq(void) { return therm_seq; }

@@ -7,6 +7,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include "term.h"
 
 static struct termios orig_termios;
 static int raw_active = 0;

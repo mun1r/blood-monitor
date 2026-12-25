@@ -1,7 +1,7 @@
 module m4_monitor;
 import std::io;
 
-fn String version_text() => "m4-monitor 0.8.7 (C3 0.8.7)\n";
+fn String version_text() => "m4-monitor 0.9.0 (C3 0.8.7)\n";
 
 fn String help_text()
 {
@@ -23,7 +23,8 @@ fn String help_text()
 		"  --tui-min           CPU + memory saja\n"
 		"  --tui-no-thermal    tanpa refresh suhu/power\n"
 		"  --tui-no-gpu        tanpa refresh GPU/SMART\n\n"
-		"Lingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n";
+		"Lingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n"
+		"Catatan: suhu/power/SoC refresh tiap 6 detik; metrik lain mengikuti interval.\n";
 }
 
 fn long parse_interval_s(String raw)

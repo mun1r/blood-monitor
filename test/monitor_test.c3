@@ -6,6 +6,7 @@ fn void test_formatters() @test
 	assert(m4_monitor::format_bytes(-1) == "--");
 	assert(m4_monitor::format_bytes(542) == "542 B");
 	assert(m4_monitor::format_bytes(1536) == "1.5 KiB");
+	assert(m4_monitor::format_bytes(1099511627776) == "1.0 TiB");
 	assert(m4_monitor::format_rate(542) == "542 B/s");
 	assert(m4_monitor::format_rate(10240) == "10.0 KiB/s");
 	assert(m4_monitor::format_percent_x10(-1) == "--");
@@ -25,6 +26,10 @@ fn void test_bars_and_sparklines() @test
 	assert(m4_monitor::bar_empty(125, 4, false) == "───");
 	assert(m4_monitor::bar_filled(10, 10, false) == "▏");
 	assert(m4_monitor::bar_empty(10, 10, false) == "─────────");
+	// Unavailable bar track must differ from a real 0%.
+	assert(m4_monitor::bar_track(-1, 4, false) == "┄┄┄┄");
+	assert(m4_monitor::bar_track(0, 4, false) == "────");
+	assert(m4_monitor::bar_track(-1, 4, true) == "????");
 	assert(m4_monitor::spark_block(" .:-=+*#@", 60, false) == " ▁▂▃▄▅▆▇█");
 	assert(m4_monitor::spark_block(" .:-=+*#@", 4, false) == "▅▆▇█");
 }
@@ -133,28 +138,107 @@ fn void test_render_frame_smoke() @test
 	assert(cf.contains("M4 Monitor"));
 	assert(cf.contains("CPU   "));
 	assert(cf.contains("GPU   "));
-	assert(cf.contains("Mem   "));
-	assert(cf.contains("Store "));
-	assert(cf.contains("Net   "));
-	assert(cf.contains("Total "));
-	assert(cf.contains("Therm "));
+	assert(cf.contains("Memory"));
+	assert(cf.contains("Disk"));
+	assert(cf.contains("Network"));
+	assert(cf.contains("Thermal"));
 	assert(cf.contains("· GPU "));
 	assert(cf.contains("Power "));
 	assert(cf.contains("SMART "));
 	assert(cf.contains("· Life "));
-	assert(cf.contains("· W "));
+	assert(cf.contains("written"));
 	assert(cf.contains("wear ") == false);
 	assert(cf.contains("full"));
 
 	// Auto-compact when terminal height < 24 or width < 56 (36x12 & 48x14 split panes)
 	s.compact = false;
 	String af = m4_monitor::render_frame(&s, 120, 16);
-	assert(af.contains("Therm "));
+	assert(af.contains("Thermal"));
 	assert(af.contains("full"));
 	String narrow36 = m4_monitor::render_frame(&s, 36, 12);
 	assert(narrow36.contains("M4 Monitor"));
-	assert(narrow36.contains("Store "));
+	assert(narrow36.contains("Disk"));
 	String narrow48 = m4_monitor::render_frame(&s, 48, 14);
 	assert(narrow48.contains("M4 Monitor"));
 	assert(narrow48.contains("SMART "));
+}
+
+fn long max_line_cols(String frame)
+{
+	long best = 0;
+	long cols = 0;
+	bool esc = false;
+	foreach (char c : frame)
+	{
+		if (esc)
+		{
+			if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) esc = false;
+			continue;
+		}
+		if (c == '\x1b') { esc = true; continue; }
+		if (c == '\n') { if (cols > best) best = cols; cols = 0; continue; }
+		if (c == '\r') continue;
+		if ((c & 0xC0) != 0x80) cols++;
+	}
+	if (cols > best) best = cols;
+	return best;
+}
+
+fn void test_layout_fit_and_toggle() @test
+{
+	TuiState s;
+	s.snap = m4_monitor::snapshot_empty();
+	s.snap.cpus = 10;
+	s.snap.cpu_x10 = 500;
+	s.snap.mem_used = 8589934592;
+	s.snap.total_memory = 17179869184;
+	s.snap.root_used = 107374182400;
+	s.snap.root_total = 245107195904;
+	s.interval_s = 2;
+	s.color = false;
+	s.ascii = true;
+
+	// One-column full at 80x24 must auto-compact instead of scrolling.
+	assert(m4_monitor::auto_compact_needed(80, 24, false) == true);
+	assert(m4_monitor::auto_compact_needed(80, 30, false) == false);
+	assert(m4_monitor::auto_compact_needed(120, 24, false) == false);
+	String f = m4_monitor::render_frame(&s, 80, 24);
+	long nl = 0;
+	foreach (char c : f) { if (c == '\n') nl++; }
+	assert(nl + 1 <= 24);
+	assert(f.contains("Thermal"));
+	// ASCII / NO_COLOR render: no unicode bar glyphs, unavailable = '?'.
+	assert(f.contains("█") == false);
+	assert(f.contains("?"));
+
+	// 'c' under auto-compact is an explicit override to full, then back.
+	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(s.force_full == true);
+	String full = m4_monitor::render_frame(&s, 80, 24);
+	assert(full.contains("Memory"));
+	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(s.force_full == false);
+	assert(s.compact == true);
+
+	// Narrow widths: no line exceeds the terminal, numbers not cut.
+	s.compact = false;
+	String n36 = m4_monitor::render_frame(&s, 36, 12);
+	assert(max_line_cols(n36) <= 36);
+	String n48 = m4_monitor::render_frame(&s, 48, 14);
+	assert(max_line_cols(n48) <= 48);
+	String n50 = m4_monitor::render_frame(&s, 50, 20);
+	assert(max_line_cols(n50) <= 50);
+}
+
+fn void test_json_nulls_and_version() @test
+{
+	Snapshot s = m4_monitor::snapshot_empty();
+	s.cpus = -1;
+	s.uptime = -1;
+	s.total_memory = -1;
+	String js = m4_monitor::snapshot_json(&s);
+	assert(js.contains("\"logical_cpus\":null"));
+	assert(js.contains("\"uptime_seconds\":null"));
+	assert(js.contains("\"memory_total_bytes\":null"));
+	assert(m4_monitor::version_text() == "m4-monitor 0.9.0 (C3 0.8.7)\n");
 }
