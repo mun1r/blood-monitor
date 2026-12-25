@@ -1,0 +1,6 @@
+.blood/
+probe/.blood/
+probe/blood-monitor
+probe/probe-bin
+*.o
+.DS_Store

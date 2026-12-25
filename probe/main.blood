@@ -1,0 +1,1052 @@
+namespace probe
+
+extern service Sampler {
+    fn logical_cpus() -> i64 = "probe_logical_cpus"
+    fn uptime_seconds() -> i64 = "probe_uptime_seconds"
+    fn total_memory_bytes() -> i64 = "probe_total_memory_bytes"
+    fn cpu_percent_x10() -> i64 = "probe_cpu_percent_x10"
+    fn memory_refresh() -> i64 = "probe_memory_refresh"
+    fn memory_used_bytes() -> i64 = "probe_memory_used_bytes"
+    fn memory_app_bytes() -> i64 = "probe_memory_app_bytes"
+    fn memory_wired_bytes() -> i64 = "probe_memory_wired_bytes"
+    fn memory_compressed_bytes() -> i64 = "probe_memory_compressed_bytes"
+    fn memory_cache_bytes() -> i64 = "probe_memory_cache_bytes"
+    fn memory_free_bytes() -> i64 = "probe_memory_free_bytes"
+    fn wait_ms(ms: i64) -> i64 = "probe_wait_ms"
+    fn network_refresh() -> i64 = "probe_network_refresh"
+    fn net_down_bps() -> i64 = "probe_net_down_bps"
+    fn net_up_bps() -> i64 = "probe_net_up_bps"
+    fn net_session_down_bytes() -> i64 = "probe_net_session_down_bytes"
+    fn net_session_up_bytes() -> i64 = "probe_net_session_up_bytes"
+    fn eth_down_bps() -> i64 = "probe_eth_down_bps"
+    fn eth_up_bps() -> i64 = "probe_eth_up_bps"
+    fn eth_session_down_bytes() -> i64 = "probe_eth_session_down_bytes"
+    fn eth_session_up_bytes() -> i64 = "probe_eth_session_up_bytes"
+    fn wifi_down_bps() -> i64 = "probe_wifi_down_bps"
+    fn wifi_up_bps() -> i64 = "probe_wifi_up_bps"
+    fn wifi_session_down_bytes() -> i64 = "probe_wifi_session_down_bytes"
+    fn wifi_session_up_bytes() -> i64 = "probe_wifi_session_up_bytes"
+    fn disk_refresh() -> i64 = "probe_disk_refresh"
+    fn disk_read_bps() -> i64 = "probe_disk_read_bps"
+    fn disk_write_bps() -> i64 = "probe_disk_write_bps"
+    fn disk_session_read_bytes() -> i64 = "probe_disk_session_read_bytes"
+    fn disk_session_write_bytes() -> i64 = "probe_disk_session_write_bytes"
+    fn root_total_bytes() -> i64 = "probe_root_total_bytes"
+    fn root_used_bytes() -> i64 = "probe_root_used_bytes"
+    fn root_available_bytes() -> i64 = "probe_root_available_bytes"
+    fn now_ms() -> i64 = "probe_now_ms"
+    fn diag_net_ms() -> i64 = "probe_diag_net_ms"
+    fn diag_disk_ms() -> i64 = "probe_diag_disk_ms"
+    fn diag_classify_count() -> i64 = "probe_diag_classify_count"
+    fn diag_ip_count() -> i64 = "probe_diag_ip_count"
+    fn thermal_refresh() -> i64 = "probe_thermal_refresh"
+    fn thermal_refresh_force() -> i64 = "probe_thermal_refresh_force"
+    fn temp_p_x10() -> i64 = "probe_temp_p_x10"
+    fn temp_e_x10() -> i64 = "probe_temp_e_x10"
+    fn temp_gpu_x10() -> i64 = "probe_temp_gpu_x10"
+    fn temp_soc_x10() -> i64 = "probe_temp_soc_x10"
+    fn temp_pmu2_x10() -> i64 = "probe_temp_pmu2_x10"
+    fn temp_ssd_x10() -> i64 = "probe_temp_ssd_x10"
+    fn fan_rpm() -> i64 = "probe_fan_rpm"
+    fn fan_max_rpm() -> i64 = "probe_fan_max_rpm"
+    fn power_system_mw() -> i64 = "probe_power_system_mw"
+    fn power_adapter_mw() -> i64 = "probe_power_adapter_mw"
+    fn soc_cpu_mw() -> i64 = "probe_soc_cpu_mw"
+    fn soc_gpu_mw() -> i64 = "probe_soc_gpu_mw"
+    fn soc_ane_mw() -> i64 = "probe_soc_ane_mw"
+    fn soc_dram_mw() -> i64 = "probe_soc_dram_mw"
+    fn soc_dcs_mw() -> i64 = "probe_soc_dcs_mw"
+    fn soc_package_mw() -> i64 = "probe_soc_package_mw"
+    fn diag_therm_ms() -> i64 = "probe_diag_therm_ms"
+    fn gpu_refresh() -> i64 = "probe_gpu_refresh"
+    fn gpu_percent_x10() -> i64 = "probe_gpu_percent_x10"
+    fn diag_gpu_ms() -> i64 = "probe_diag_gpu_ms"
+    fn smart_refresh() -> i64 = "probe_smart_refresh"
+    fn smart_status_ok() -> i64 = "probe_smart_status_ok"
+    fn smart_critical_warning() -> i64 = "probe_smart_critical_warning"
+    fn smart_percentage_used() -> i64 = "probe_smart_percentage_used"
+    fn smart_wear_remaining() -> i64 = "probe_smart_wear_remaining"
+    fn smart_spare() -> i64 = "probe_smart_spare"
+    fn smart_spare_threshold() -> i64 = "probe_smart_spare_threshold"
+    fn smart_media_errors() -> i64 = "probe_smart_media_errors"
+    fn smart_written_tb_x100() -> i64 = "probe_smart_written_tb_x100"
+    fn smart_read_tb_x100() -> i64 = "probe_smart_read_tb_x100"
+    fn smart_temp_c_x10() -> i64 = "probe_smart_temp_c_x10"
+    fn smart_power_cycles() -> i64 = "probe_smart_power_cycles"
+    fn smart_power_on_hours() -> i64 = "probe_smart_power_on_hours"
+    fn diag_smart_ms() -> i64 = "probe_diag_smart_ms"
+    fn check_wake() -> i64 = "probe_check_wake"
+    fn diag_wake_count() -> i64 = "probe_diag_wake_count"
+    fn copy_text(kind: i64, mut buf: [u8]) -> i64 = "probe_copy_text"
+    fn cpu_p_count() -> i64 = "probe_cpu_p_count"
+    fn cpu_e_count() -> i64 = "probe_cpu_e_count"
+    fn cpu_p_avg_x10() -> i64 = "probe_cpu_p_avg_x10"
+    fn cpu_e_avg_x10() -> i64 = "probe_cpu_e_avg_x10"
+    fn copy_cpu_cores(mut out_x10: [i64], mut out_kind: [u8]) -> i64 = "probe_copy_cpu_cores"
+}
+
+pub const MAX_CORES: u64 = 64
+pub const CORE_UNKNOWN: u8 = 0
+pub const CORE_E: u8 = 1
+pub const CORE_P: u8 = 2
+
+pub fn core_kind_tag(kind: u8) -> str {
+    if kind == CORE_P { "P" } else if kind == CORE_E { "E" } else { "C" }
+}
+
+pub fn format_bytes(n: i64) -> str {
+    if n < 0 { return "--" }
+    if n < 1024 { return "$n B" }
+    let kib = n.to_f64() / 1024.0
+    if kib < 1024.0 { return one_decimal(kib, "KiB") }
+    let mib = kib / 1024.0
+    if mib < 1024.0 { return one_decimal(mib, "MiB") }
+    one_decimal(mib / 1024.0, "GiB")
+}
+
+fn format_rate(bytes_per_second: i64) -> str {
+    if bytes_per_second < 0 { return "--" }
+    // Small rates stay exact in B/s: 1010 B/s must not round to a
+    // misleading 0/1.0 KiB/s in text while JSON says 1010.
+    if bytes_per_second < 10240 { return "$bytes_per_second B/s" }
+    let base = format_bytes(bytes_per_second)
+    "$base/s"
+}
+
+fn one_decimal(value: f64, unit: str) -> str {
+    let scaled = (value * 10.0 + 0.5).to_u64()
+    let whole = scaled / 10
+    let frac = scaled % 10
+    "$whole.$frac $unit"
+}
+
+/// Percent stored x10 (123 = 12.3%); negative = unavailable.
+pub fn format_percent_x10(x10: i64) -> str {
+    if x10 < 0 { return "--" }
+    let whole = x10 / 10
+    let frac = x10 % 10
+    "$whole.$frac%"
+}
+
+/// Pure delta seam mirroring the C sampler: busy/total ticks -> percent x10,
+/// -1 when there is no usable interval (first sample, reset, zero total).
+fn cpu_percent_x10_from_deltas(busy_delta: i64, total_delta: i64) -> i64 {
+    if total_delta <= 0 || busy_delta < 0 || busy_delta > total_delta { return -1 }
+    let pct = busy_delta.to_f64() / total_delta.to_f64() * 1000.0
+    (pct + 0.5).to_i64()
+}
+
+/// Pure rate seam mirroring the C counter state: delta bytes over an
+/// interval -> bytes/s, -1 when no usable interval (first sample,
+/// reset, too short/long). Session totals are finalized + curr - base.
+fn rate_from_delta(delta: i64, elapsed_ms: i64) -> i64 {
+    if delta < 0 || elapsed_ms < 400 || elapsed_ms > 15000 { return -1 }
+    delta * 1000 / elapsed_ms
+}
+
+fn session_total(finalized: i64, base: i64, curr: i64) -> i64 {
+    if curr < base { return finalized }
+    finalized + (curr - base)
+}
+
+/// Validate an FFI rate/session through the pure seams: negative or
+/// absurd values become unavailable instead of being displayed.
+pub fn valid_rate(bps: i64) -> i64 {
+    if bps < 0 { return -1 }
+    rate_from_delta(bps, 1000)
+}
+
+pub fn valid_session(bytes: i64) -> i64 {
+    if bytes < 0 { return -1 }
+    session_total(0, 0, bytes)
+}
+
+/// Temperature x10 (543 = 54.3 C); negative = unavailable.
+pub fn format_temp_x10(x10: i64) -> str {
+    if x10 < 0 { return "--" }
+    let whole = x10 / 10
+    let frac = x10 % 10
+    "$whole.$frac C"
+}
+
+/// Power milliwatts -> watts, 2 decimals like MiniMonitor detail.
+pub fn format_watts_mw(mw: i64) -> str {
+    if mw < 0 { return "--" }
+    let centi = (mw + 5) / 10
+    let whole = centi / 100
+    let frac = centi % 100
+    if frac < 10 { return "$whole.0$frac W" }
+    "$whole.$frac W"
+}
+
+/// Pure aggregate seam mirroring the C sampler: values x10, filter
+/// 10..125 C (drops GPU -4.5/0.8 C sentinels), mode 0=max 1=median,
+/// -1 below min_valid. Median of even count averages the middle two.
+fn temp_aggregate_x10(a: i64, b: i64, c: i64, d: i64, mode: i64, min_valid: i64) -> i64 {
+    let vals = [a, b, c, d]
+    let sorted = [0i64, 0, 0, 0]
+    let n: i64 = 0
+    let i: i64 = 0
+    while i < 4 {
+        let v = vals[i.to_u64()]
+        if v >= 100 && v <= 1250 {
+            // insertion into sorted[0..n]
+            let j = n
+            while j > 0 && sorted[(j - 1).to_u64()] > v {
+                sorted[j.to_u64()] = sorted[(j - 1).to_u64()]
+                j -= 1
+            }
+            sorted[j.to_u64()] = v
+            n += 1
+        }
+        i += 1
+    }
+    if n < min_valid || n == 0 { return -1 }
+    if mode == 0 { return sorted[(n - 1).to_u64()] }
+    if n % 2 == 1 { return sorted[(n / 2).to_u64()] }
+    (sorted[(n / 2 - 1).to_u64()] + sorted[(n / 2).to_u64()]) / 2
+}
+
+/// Pure trailing-mean seam: mean of samples inside (now-window, now],
+/// -1 when none. Times/values x10, seconds as i64.
+fn trailing_mean_x10(t0: i64, v0: i64, t1: i64, v1: i64, t2: i64, v2: i64, now: i64, window: i64) -> i64 {
+    let times = [t0, t1, t2]
+    let vals = [v0, v1, v2]
+    let sum: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    while i < 3 {
+        let t = times[i.to_u64()]
+        if t > now - window && t <= now {
+            sum += vals[i.to_u64()]
+            n += 1
+        }
+        i += 1
+    }
+    if n == 0 { return -1 }
+    sum / n
+}
+
+/// Validate FFI temperature/power through the seams: out-of-range
+/// becomes unavailable instead of being displayed.
+pub fn valid_temp_x10(x10: i64) -> i64 {
+    let v = temp_aggregate_x10(x10, -1, -1, -1, 0, 1)
+    if v < 0 { return -1 }
+    trailing_mean_x10(0, v, 0, v, 0, v, 0, 10)
+}
+
+pub fn valid_watts_mw(mw: i64) -> i64 {
+    if mw < 0 || mw > 500000 { return -1 }
+    mw
+}
+
+/// GPU utilization x10 (123 = 12.3%); outside 0..1000 unavailable.
+pub fn valid_gpu_percent_x10(x10: i64) -> i64 {
+    if x10 < 0 || x10 > 1000 { return -1 }
+    x10
+}
+
+/// Pure SMART seams mirroring the C sampler (MiniMonitor rules):
+/// spare/threshold/percentage-used within 0..100, an all-zero log
+/// is a failed read, wear remaining clamps at 0, status OK needs
+/// no critical warning, no media errors, spare at/above threshold,
+/// and percentage used below 100. Temperature is Kelvin in the
+/// log; 0 K / outside 200..450 K means not reported.
+priv fn smart_log_is_valid(spare: i64, threshold: i64, used: i64, temp_k: i64, any_counter: bool) -> bool {
+    if spare < 0 || spare > 100 || threshold < 0 || threshold > 100 || used < 0 || used > 100 { return false }
+    if !any_counter && !smart_temp_k_is_valid(temp_k) && spare == 0 && threshold == 0 && used == 0 { return false }
+    true
+}
+
+priv fn smart_temp_k_is_valid(temp_k: i64) -> bool {
+    temp_k > 200 && temp_k < 450
+}
+
+priv fn smart_wear_remaining(used: i64) -> i64 {
+    if used < 0 { return -1 }
+    if used > 100 { return 0 }
+    100 - used
+}
+
+priv fn smart_status_ok(critical_warning: i64, spare: i64, threshold: i64, used: i64, media_errors: i64) -> bool {
+    critical_warning == 0 && media_errors == 0 && spare >= threshold && used < 100
+}
+
+/// NVMe data units are 512000 bytes each; TB here is 1e12 bytes,
+/// stored x100 so the FFI stays integer-only.
+priv fn smart_tb_x100(data_units: i64) -> i64 {
+    if data_units < 0 { return -1 }
+    data_units * 512000 * 100 / 1000000000000
+}
+
+pub fn format_tb_x100(x100: i64) -> str {
+    if x100 < 0 { return "--" }
+    let whole = x100 / 100
+    let frac = x100 % 100
+    if frac < 10 { return "$whole.0$frac TB" }
+    "$whole.$frac TB"
+}
+
+/// Validate one SMART percent field from FFI; -1 unavailable.
+pub fn valid_smart_percent(p: i64) -> i64 {
+    if p < 0 || p > 100 { return -1 }
+    p
+}
+
+pub fn sampler_text(kind: i64) -> str needs { Sampler } {
+    let buf: Vec<u8> = Vec.filled<u8>(64, 0u8)
+    let n: i64 = Sampler.copy_text(kind, mut buf)
+    if n <= 0 { return "" }
+    let capped: u64 = if n > 64 { 64 } else { n.to_u64() }
+    std.text.from_utf8_slice(buf.view_of()[0..capped]) ?? ""
+}
+
+/// Log-ish sparkline cell for a byte rate; space = unavailable gap.
+pub fn spark_rate_char(bps: i64) -> str {
+    if bps < 0 { return " " }
+    if bps < 1024 { return "." }
+    if bps < 16384 { return ":" }
+    if bps < 262144 { return "-" }
+    if bps < 4194304 { return "=" }
+    if bps < 67108864 { return "+" }
+    if bps < 536870912 { return "*" }
+    if bps < 4294967296 { return "#" }
+    "@"
+}
+
+pub fn history_push_rate(history: str, bps: i64) -> str {
+    let h = history.clone()
+    h.push(spark_rate_char(bps))
+    if h.len() > 60 { h[1..61].clone() } else { h }
+}
+
+/// Log-ish sparkline cell for system power in milliwatts; space = gap.
+/// Idle Mac mini sits near 3-5 W, full CPU load in the teens.
+pub fn spark_power_char(mw: i64) -> str {
+    if mw < 0 { return " " }
+    if mw < 2000 { return "." }
+    if mw < 4000 { return ":" }
+    if mw < 6000 { return "-" }
+    if mw < 9000 { return "=" }
+    if mw < 13000 { return "+" }
+    if mw < 18000 { return "*" }
+    if mw < 25000 { return "#" }
+    "@"
+}
+
+pub fn history_push_power(history: str, mw: i64) -> str {
+    let h = history.clone()
+    h.push(spark_power_char(mw))
+    if h.len() > 60 { h[1..61].clone() } else { h }
+}
+
+/// One sparkline cell for a CPU percent x10; space = unavailable gap.
+pub fn spark_char(cpu_x10: i64) -> str {
+    if cpu_x10 < 0 { return " " }
+    if cpu_x10 < 50 { return "." }
+    if cpu_x10 < 150 { return ":" }
+    if cpu_x10 < 300 { return "-" }
+    if cpu_x10 < 450 { return "=" }
+    if cpu_x10 < 600 { return "+" }
+    if cpu_x10 < 750 { return "*" }
+    if cpu_x10 < 900 { return "#" }
+    "@"
+}
+
+/// Append one history cell, keeping the last 60 (2 s tick = 2 minutes).
+pub fn history_push(history: str, cpu_x10: i64) -> str {
+    let h = history.clone()
+    h.push(spark_char(cpu_x10))
+    if h.len() > 60 { h[1..61].clone() } else { h }
+}
+
+pub struct Snapshot {
+    pub cpus: i64 = 0
+    pub uptime: i64 = 0
+    pub total_memory: i64 = 0
+    pub cpu_x10: i64 = -1
+    pub p_cores: i64 = 0
+    pub e_cores: i64 = 0
+    pub cpu_p_x10: i64 = -1
+    pub cpu_e_x10: i64 = -1
+    pub core_pcts: Vec<i64> = []
+    pub core_kinds: Vec<u8> = []
+    pub mem_used: i64 = -1
+    pub mem_app: i64 = -1
+    pub mem_wired: i64 = -1
+    pub mem_compressed: i64 = -1
+    pub mem_cache: i64 = -1
+    pub mem_free: i64 = -1
+    pub net_down: i64 = -1
+    pub net_up: i64 = -1
+    pub net_sess_down: i64 = -1
+    pub net_sess_up: i64 = -1
+    pub eth_name: str = ""
+    pub eth_ip: str = ""
+    pub eth_down: i64 = -1
+    pub eth_up: i64 = -1
+    pub eth_sess_down: i64 = -1
+    pub eth_sess_up: i64 = -1
+    pub wifi_name: str = ""
+    pub wifi_ip: str = ""
+    pub wifi_down: i64 = -1
+    pub wifi_up: i64 = -1
+    pub wifi_sess_down: i64 = -1
+    pub wifi_sess_up: i64 = -1
+    pub disk_read: i64 = -1
+    pub disk_write: i64 = -1
+    pub disk_sess_read: i64 = -1
+    pub disk_sess_write: i64 = -1
+    pub root_total: i64 = -1
+    pub root_used: i64 = -1
+    pub root_avail: i64 = -1
+    pub temp_p: i64 = -1
+    pub temp_e: i64 = -1
+    pub temp_gpu: i64 = -1
+    pub temp_soc: i64 = -1
+    pub temp_pmu2: i64 = -1
+    pub temp_ssd: i64 = -1
+    pub fan_rpm: i64 = -1
+    pub fan_max: i64 = -1
+    pub power_system: i64 = -1
+    pub power_adapter: i64 = -1
+    pub soc_cpu: i64 = -1
+    pub soc_gpu: i64 = -1
+    pub soc_ane: i64 = -1
+    pub soc_dram: i64 = -1
+    pub soc_dcs: i64 = -1
+    pub soc_package: i64 = -1
+    pub gpu_x10: i64 = -1
+    pub smart_model: str = ""
+    pub smart_status_ok: i64 = -1
+    pub smart_critical_warning: i64 = -1
+    pub smart_percentage_used: i64 = -1
+    pub smart_wear_remaining: i64 = -1
+    pub smart_spare: i64 = -1
+    pub smart_spare_threshold: i64 = -1
+    pub smart_media_errors: i64 = -1
+    pub smart_written_tb_x100: i64 = -1
+    pub smart_read_tb_x100: i64 = -1
+    pub smart_temp_c_x10: i64 = -1
+    pub smart_power_cycles: i64 = -1
+    pub smart_power_on_hours: i64 = -1
+}
+
+fn json_i64_or_null(n: i64) -> str {
+    if n < 0 { "null" } else { "$n" }
+}
+
+fn json_percent_or_null(x10: i64) -> str {
+    if x10 < 0 { return "null" }
+    let whole = x10 / 10
+    let frac = x10 % 10
+    "$whole.$frac"
+}
+
+fn iface_line(label: str, name: str, ip: str, down: i64, up: i64, sess_down: i64, sess_up: i64) -> str {
+    if name == "" { return "$label: --
+" }
+    let d = format_rate(down)
+    let u = format_rate(up)
+    let sd = format_bytes(sess_down)
+    let su = format_bytes(sess_up)
+    let ip_text = if ip == "" { "--" } else { ip }
+    "$label: $name $ip_text down $d up $u session down $sd up $su
+"
+}
+
+fn cores_text_line(s: Snapshot) -> str {
+    let n = s.core_pcts.len()
+    if n == 0 { return "" }
+    let out = ""
+    if s.p_cores > 0 || s.e_cores > 0 {
+        out.push("cpu_clusters: P(${s.p_cores}) ${format_percent_x10(s.cpu_p_x10)}  E(${s.e_cores}) ${format_percent_x10(s.cpu_e_x10)}\n")
+    }
+    out.push("cpu_cores:")
+    for i in 0..n {
+        let kind: u8 = if i < s.core_kinds.len() { s.core_kinds[i] } else { CORE_UNKNOWN }
+        let tag = core_kind_tag(kind)
+        out.push(" ${tag}${i} ${format_percent_x10(s.core_pcts[i])}")
+    }
+    out.push("\n")
+    out
+}
+
+fn cores_json_array(s: Snapshot) -> str {
+    let n = s.core_pcts.len()
+    let out = "["
+    for i in 0..n {
+        if i > 0 { out.push(",") }
+        let kind: u8 = if i < s.core_kinds.len() { s.core_kinds[i] } else { CORE_UNKNOWN }
+        let kind_str = if kind == CORE_P { "\"P\"" } else if kind == CORE_E { "\"E\"" } else { "null" }
+        let pct = json_percent_or_null(s.core_pcts[i])
+        out.push("{\"id\":${i},\"kind\":${kind_str},\"percent\":${pct}}")
+    }
+    out.push("]")
+    out
+}
+
+fn snapshot_text(s: Snapshot) -> str {
+    let cpu = format_percent_x10(s.cpu_x10)
+    let cores_block = cores_text_line(s)
+    let used = format_bytes(s.mem_used)
+    let total = format_bytes(s.total_memory)
+    let app = format_bytes(s.mem_app)
+    let wired = format_bytes(s.mem_wired)
+    let compressed = format_bytes(s.mem_compressed)
+    let cache = format_bytes(s.mem_cache)
+    let free = format_bytes(s.mem_free)
+    let net_d = format_rate(s.net_down)
+    let net_u = format_rate(s.net_up)
+    let net_sd = format_bytes(s.net_sess_down)
+    let net_su = format_bytes(s.net_sess_up)
+    let eth = iface_line("ethernet", s.eth_name, s.eth_ip, s.eth_down, s.eth_up, s.eth_sess_down, s.eth_sess_up)
+    let wifi = iface_line("wifi", s.wifi_name, s.wifi_ip, s.wifi_down, s.wifi_up, s.wifi_sess_down, s.wifi_sess_up)
+    let disk_r = format_rate(s.disk_read)
+    let disk_w = format_rate(s.disk_write)
+    let disk_sr = format_bytes(s.disk_sess_read)
+    let disk_sw = format_bytes(s.disk_sess_write)
+    let root_u = format_bytes(s.root_used)
+    let root_t = format_bytes(s.root_total)
+    let root_a = format_bytes(s.root_avail)
+    let tp = format_temp_x10(s.temp_p)
+    let te = format_temp_x10(s.temp_e)
+    let tg = format_temp_x10(s.temp_gpu)
+    let tsoc = format_temp_x10(s.temp_soc)
+    let tpmu2 = format_temp_x10(s.temp_pmu2)
+    let tssd = format_temp_x10(s.temp_ssd)
+    let fan = if s.fan_rpm < 0 { "--" } else if s.fan_max > 0 { "${s.fan_rpm} / ${s.fan_max} RPM" } else { "${s.fan_rpm} RPM" }
+    let psys = format_watts_mw(s.power_system)
+    let padapt = format_watts_mw(s.power_adapter)
+    let scpu = format_watts_mw(s.soc_cpu)
+    let sgpu = format_watts_mw(s.soc_gpu)
+    let sane = format_watts_mw(s.soc_ane)
+    let sdram = format_watts_mw(s.soc_dram)
+    let sdcs = format_watts_mw(s.soc_dcs)
+    let spkg = format_watts_mw(s.soc_package)
+    let gpu = format_percent_x10(s.gpu_x10)
+    let smart_status = if s.smart_status_ok < 0 { "--" } else if s.smart_status_ok == 1 { "OK" } else { "WARNING" }
+    let smart_model = if s.smart_model == "" { "--" } else { s.smart_model }
+    let smart_wear = if s.smart_wear_remaining < 0 { "--" } else { "${s.smart_wear_remaining}%" }
+    let smart_used = if s.smart_percentage_used < 0 { "--" } else { "${s.smart_percentage_used}%" }
+    let smart_spare = if s.smart_spare < 0 { "--" } else { "${s.smart_spare}%" }
+    let smart_threshold = if s.smart_spare_threshold < 0 { "--" } else { "${s.smart_spare_threshold}%" }
+    let smart_errors = if s.smart_media_errors < 0 { "--" } else { "${s.smart_media_errors}" }
+    let smart_written = format_tb_x100(s.smart_written_tb_x100)
+    let smart_read = format_tb_x100(s.smart_read_tb_x100)
+    let smart_temp = format_temp_x10(s.smart_temp_c_x10)
+    "Blood probe snapshot
+logical_cpus: ${s.cpus}
+uptime_seconds: ${s.uptime}
+cpu_percent: $cpu
+${cores_block}gpu_percent: $gpu
+memory_used: $used / $total
+memory_app: $app
+memory_wired: $wired
+memory_compressed: $compressed
+memory_cache: $cache
+memory_free: $free
+network: down $net_d up $net_u session down $net_sd up $net_su
+${eth}${wifi}disk: read $disk_r write $disk_w session read $disk_sr write $disk_sw
+root_statvfs: used $root_u / $root_t available $root_a
+temperature: cpu_p $tp cpu_e $te gpu $tg soc_die $tsoc pmu2_die $tpmu2 ssd $tssd
+fan: $fan
+power: system $psys adapter $padapt
+soc_power: package $spkg cpu $scpu gpu $sgpu ane $sane dram $sdram dcs $sdcs
+smart: status $smart_status model $smart_model wear_remaining $smart_wear percentage_used $smart_used spare $smart_spare spare_threshold $smart_threshold media_errors $smart_errors written $smart_written read $smart_read temperature $smart_temp
+"
+}
+
+fn json_str_or_null(s: str) -> str {
+    if s == "" { return "null" }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len() + 4)
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+    out.to_str() ?? "null"
+}
+
+fn snapshot_json(s: Snapshot) -> str {
+    let cpu = json_percent_or_null(s.cpu_x10)
+    let cpu_p = json_percent_or_null(s.cpu_p_x10)
+    let cpu_e = json_percent_or_null(s.cpu_e_x10)
+    let cpu_cores = cores_json_array(s)
+    let used = json_i64_or_null(s.mem_used)
+    let app = json_i64_or_null(s.mem_app)
+    let wired = json_i64_or_null(s.mem_wired)
+    let compressed = json_i64_or_null(s.mem_compressed)
+    let cache = json_i64_or_null(s.mem_cache)
+    let free = json_i64_or_null(s.mem_free)
+    let net_d = json_i64_or_null(s.net_down)
+    let net_u = json_i64_or_null(s.net_up)
+    let net_sd = json_i64_or_null(s.net_sess_down)
+    let net_su = json_i64_or_null(s.net_sess_up)
+    let eth_n = json_str_or_null(s.eth_name)
+    let eth_i = json_str_or_null(s.eth_ip)
+    let eth_d = json_i64_or_null(s.eth_down)
+    let eth_u = json_i64_or_null(s.eth_up)
+    let wifi_n = json_str_or_null(s.wifi_name)
+    let wifi_i = json_str_or_null(s.wifi_ip)
+    let wifi_d = json_i64_or_null(s.wifi_down)
+    let wifi_u = json_i64_or_null(s.wifi_up)
+    let disk_r = json_i64_or_null(s.disk_read)
+    let disk_w = json_i64_or_null(s.disk_write)
+    let disk_sr = json_i64_or_null(s.disk_sess_read)
+    let disk_sw = json_i64_or_null(s.disk_sess_write)
+    let root_t = json_i64_or_null(s.root_total)
+    let root_u = json_i64_or_null(s.root_used)
+    let root_a = json_i64_or_null(s.root_avail)
+    let tp = json_percent_or_null(s.temp_p)
+    let te = json_percent_or_null(s.temp_e)
+    let tg = json_percent_or_null(s.temp_gpu)
+    let tsoc = json_percent_or_null(s.temp_soc)
+    let tpmu2 = json_percent_or_null(s.temp_pmu2)
+    let tssd = json_percent_or_null(s.temp_ssd)
+    let fan = json_i64_or_null(s.fan_rpm)
+    let fan_max = json_i64_or_null(s.fan_max)
+    let psys = json_i64_or_null(s.power_system)
+    let padapt = json_i64_or_null(s.power_adapter)
+    let scpu = json_i64_or_null(s.soc_cpu)
+    let sgpu = json_i64_or_null(s.soc_gpu)
+    let sane = json_i64_or_null(s.soc_ane)
+    let sdram = json_i64_or_null(s.soc_dram)
+    let sdcs = json_i64_or_null(s.soc_dcs)
+    let spkg = json_i64_or_null(s.soc_package)
+    let gpu = json_percent_or_null(s.gpu_x10)
+    let smart_model = json_str_or_null(s.smart_model)
+    let smart_ok = if s.smart_status_ok < 0 { "null" } else if s.smart_status_ok == 1 { "true" } else { "false" }
+    let smart_cw = json_i64_or_null(s.smart_critical_warning)
+    let smart_used = json_i64_or_null(s.smart_percentage_used)
+    let smart_wear = json_i64_or_null(s.smart_wear_remaining)
+    let smart_spare = json_i64_or_null(s.smart_spare)
+    let smart_threshold = json_i64_or_null(s.smart_spare_threshold)
+    let smart_errors = json_i64_or_null(s.smart_media_errors)
+    let smart_written = json_i64_or_null(s.smart_written_tb_x100)
+    let smart_read = json_i64_or_null(s.smart_read_tb_x100)
+    let smart_temp = json_percent_or_null(s.smart_temp_c_x10)
+    let smart_cycles = json_i64_or_null(s.smart_power_cycles)
+    let smart_hours = json_i64_or_null(s.smart_power_on_hours)
+    "{\"logical_cpus\":${s.cpus},\"uptime_seconds\":${s.uptime},\"cpu_percent\":$cpu,\"cpu_p_percent\":$cpu_p,\"cpu_e_percent\":$cpu_e,\"cpu_cores\":$cpu_cores,\"gpu_percent\":$gpu,\"memory_total_bytes\":${s.total_memory},\"memory_used_bytes\":$used,\"memory_app_bytes\":$app,\"memory_wired_bytes\":$wired,\"memory_compressed_bytes\":$compressed,\"memory_cache_bytes\":$cache,\"memory_free_bytes\":$free,\"network_down_bps\":$net_d,\"network_up_bps\":$net_u,\"network_session_down_bytes\":$net_sd,\"network_session_up_bytes\":$net_su,\"ethernet\":{\"interface\":$eth_n,\"ipv4\":$eth_i,\"down_bps\":$eth_d,\"up_bps\":$eth_u},\"wifi\":{\"interface\":$wifi_n,\"ipv4\":$wifi_i,\"down_bps\":$wifi_d,\"up_bps\":$wifi_u},\"disk_read_bps\":$disk_r,\"disk_write_bps\":$disk_w,\"disk_session_read_bytes\":$disk_sr,\"disk_session_write_bytes\":$disk_sw,\"root_statvfs_total_bytes\":$root_t,\"root_statvfs_used_bytes\":$root_u,\"root_statvfs_available_bytes\":$root_a,\"temperature_c\":{\"cpu_p\":$tp,\"cpu_e\":$te,\"gpu\":$tg,\"soc_die\":$tsoc,\"pmu2_die\":$tpmu2,\"ssd\":$tssd},\"fan_rpm\":$fan,\"fan_max_rpm\":$fan_max,\"power_mw\":{\"system\":$psys,\"adapter\":$padapt},\"soc_power_mw\":{\"package\":$spkg,\"cpu\":$scpu,\"gpu\":$sgpu,\"ane\":$sane,\"dram\":$sdram,\"dcs\":$sdcs},\"smart\":{\"model\":$smart_model,\"status_ok\":$smart_ok,\"critical_warning\":$smart_cw,\"percentage_used\":$smart_used,\"wear_remaining_percent\":$smart_wear,\"available_spare_percent\":$smart_spare,\"available_spare_threshold_percent\":$smart_threshold,\"media_errors\":$smart_errors,\"written_tb_x100\":$smart_written,\"read_tb_x100\":$smart_read,\"temperature_c\":$smart_temp,\"power_cycles\":$smart_cycles,\"power_on_hours\":$smart_hours}}
+"
+}
+
+/// Shared live sampler for both CLI one-shot and TUI ticks.
+/// `mode`: 0 full, 1 no-net, 2 no-disk, 3 min (CPU+mem), 4 no-thermal, 5 no-gpu/smart.
+pub fn sample_live(mode: i64, force_thermal: bool) -> Snapshot needs { Sampler } {
+    let _ = Sampler.check_wake()
+    let cpu_x10 = Sampler.cpu_percent_x10()
+    let raw_pcts: Vec<i64> = Vec.filled<i64>(MAX_CORES, -1)
+    let raw_kinds: Vec<u8> = Vec.filled<u8>(MAX_CORES, CORE_UNKNOWN)
+    let n_cores_i = Sampler.copy_cpu_cores(mut raw_pcts, mut raw_kinds)
+    let n_cores: u64 = if n_cores_i > 0 { n_cores_i.to_u64() } else { 0 }
+    let capped_cores: u64 = if n_cores > MAX_CORES { MAX_CORES } else { n_cores }
+
+    let _ = Sampler.memory_refresh()
+    if mode != 1 && mode != 3 { let _ = Sampler.network_refresh() }
+    if mode != 2 && mode != 3 { let _ = Sampler.disk_refresh() }
+    if mode != 3 && mode != 4 {
+        if force_thermal {
+            let _ = Sampler.thermal_refresh_force()
+        } else {
+            let _ = Sampler.thermal_refresh()
+        }
+    }
+    if mode != 3 && mode != 5 { let _ = Sampler.gpu_refresh() }
+    if mode != 2 && mode != 3 && mode != 5 { let _ = Sampler.smart_refresh() }
+    Snapshot {
+        cpus: Sampler.logical_cpus(),
+        uptime: Sampler.uptime_seconds(),
+        total_memory: Sampler.total_memory_bytes(),
+        cpu_x10: cpu_percent_x10_from_deltas(cpu_x10, 1000),
+        p_cores: Sampler.cpu_p_count(),
+        e_cores: Sampler.cpu_e_count(),
+        cpu_p_x10: cpu_percent_x10_from_deltas(Sampler.cpu_p_avg_x10(), 1000),
+        cpu_e_x10: cpu_percent_x10_from_deltas(Sampler.cpu_e_avg_x10(), 1000),
+        core_pcts: raw_pcts.slice(0, capped_cores),
+        core_kinds: raw_kinds.slice(0, capped_cores),
+        mem_used: Sampler.memory_used_bytes(),
+        mem_app: Sampler.memory_app_bytes(),
+        mem_wired: Sampler.memory_wired_bytes(),
+        mem_compressed: Sampler.memory_compressed_bytes(),
+        mem_cache: Sampler.memory_cache_bytes(),
+        mem_free: Sampler.memory_free_bytes(),
+        net_down: valid_rate(Sampler.net_down_bps()),
+        net_up: valid_rate(Sampler.net_up_bps()),
+        net_sess_down: valid_session(Sampler.net_session_down_bytes()),
+        net_sess_up: valid_session(Sampler.net_session_up_bytes()),
+        eth_name: sampler_text(0),
+        eth_ip: sampler_text(1),
+        eth_down: valid_rate(Sampler.eth_down_bps()),
+        eth_up: valid_rate(Sampler.eth_up_bps()),
+        eth_sess_down: valid_session(Sampler.eth_session_down_bytes()),
+        eth_sess_up: valid_session(Sampler.eth_session_up_bytes()),
+        wifi_name: sampler_text(2),
+        wifi_ip: sampler_text(3),
+        wifi_down: valid_rate(Sampler.wifi_down_bps()),
+        wifi_up: valid_rate(Sampler.wifi_up_bps()),
+        wifi_sess_down: valid_session(Sampler.wifi_session_down_bytes()),
+        wifi_sess_up: valid_session(Sampler.wifi_session_up_bytes()),
+        disk_read: valid_rate(Sampler.disk_read_bps()),
+        disk_write: valid_rate(Sampler.disk_write_bps()),
+        disk_sess_read: valid_session(Sampler.disk_session_read_bytes()),
+        disk_sess_write: valid_session(Sampler.disk_session_write_bytes()),
+        root_total: Sampler.root_total_bytes(),
+        root_used: Sampler.root_used_bytes(),
+        root_avail: Sampler.root_available_bytes(),
+        temp_p: valid_temp_x10(Sampler.temp_p_x10()),
+        temp_e: valid_temp_x10(Sampler.temp_e_x10()),
+        temp_gpu: valid_temp_x10(Sampler.temp_gpu_x10()),
+        temp_soc: valid_temp_x10(Sampler.temp_soc_x10()),
+        temp_pmu2: valid_temp_x10(Sampler.temp_pmu2_x10()),
+        temp_ssd: valid_temp_x10(Sampler.temp_ssd_x10()),
+        fan_rpm: Sampler.fan_rpm(),
+        fan_max: Sampler.fan_max_rpm(),
+        power_system: valid_watts_mw(Sampler.power_system_mw()),
+        power_adapter: valid_watts_mw(Sampler.power_adapter_mw()),
+        soc_cpu: valid_watts_mw(Sampler.soc_cpu_mw()),
+        soc_gpu: valid_watts_mw(Sampler.soc_gpu_mw()),
+        soc_ane: valid_watts_mw(Sampler.soc_ane_mw()),
+        soc_dram: valid_watts_mw(Sampler.soc_dram_mw()),
+        soc_dcs: valid_watts_mw(Sampler.soc_dcs_mw()),
+        soc_package: valid_watts_mw(Sampler.soc_package_mw()),
+        gpu_x10: valid_gpu_percent_x10(Sampler.gpu_percent_x10()),
+        smart_model: sampler_text(4),
+        smart_status_ok: Sampler.smart_status_ok(),
+        smart_critical_warning: Sampler.smart_critical_warning(),
+        smart_percentage_used: valid_smart_percent(Sampler.smart_percentage_used()),
+        smart_wear_remaining: valid_smart_percent(Sampler.smart_wear_remaining()),
+        smart_spare: valid_smart_percent(Sampler.smart_spare()),
+        smart_spare_threshold: valid_smart_percent(Sampler.smart_spare_threshold()),
+        smart_media_errors: Sampler.smart_media_errors(),
+        smart_written_tb_x100: Sampler.smart_written_tb_x100(),
+        smart_read_tb_x100: Sampler.smart_read_tb_x100(),
+        smart_temp_c_x10: Sampler.smart_temp_c_x10(),
+        smart_power_cycles: Sampler.smart_power_cycles(),
+        smart_power_on_hours: Sampler.smart_power_on_hours(),
+    }
+}
+
+pub fn version_text() -> str {
+    "blood-monitor 0.0.1 (Blood 0.0.22)\n"
+}
+
+pub fn help_text() -> str {
+    "blood-monitor - monitor sistem CLI/TUI untuk Mac mini M4\n\nPenggunaan: blood-monitor [opsi]\n\nTanpa opsi: buka TUI (keluar dengan q / Q / Ctrl-C).\n\nOpsi:\n  --snapshot          snapshot teks satu kali, lalu keluar\n  --json              snapshot JSON satu kali, lalu keluar\n  --interval <1..10>  interval refresh TUI dalam detik (default 2)\n  --tui               TUI penuh (sama seperti tanpa opsi)\n  --diag              tampilkan footer diagnostik di TUI\n  --help, -h          tampilkan bantuan ini\n  --version, -V       tampilkan versi\n\nMode diagnostik TUI (isolasi sampler):\n  --tui-no-net        tanpa refresh network\n  --tui-no-disk       tanpa refresh disk/SMART\n  --tui-min           CPU + memory saja\n  --tui-no-thermal    tanpa refresh suhu/power\n  --tui-no-gpu        tanpa refresh GPU/SMART\n\nLingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n"
+}
+
+/// Parse an `--interval` value (integer 1..=10 seconds); -1 when invalid.
+pub fn parse_interval_s(raw: str) -> i64 {
+    let n = std.num.parse_i64(raw.trim()) ?? -1
+    if n >= 1 && n <= 10 { n } else { -1 }
+}
+
+/// Classify one CLI argument. Codes: 0..5 TUI mode, 10 diag,
+/// 11 snapshot text, 12 snapshot JSON, 13 help, 14 version,
+/// 15 --interval (expects next arg), -1 unknown.
+pub fn arg_action(arg: str) -> i64 {
+    if arg == "--tui" { return 0 }
+    if arg == "--tui-no-net" { return 1 }
+    if arg == "--tui-no-disk" { return 2 }
+    if arg == "--tui-min" { return 3 }
+    if arg == "--tui-no-thermal" { return 4 }
+    if arg == "--tui-no-gpu" { return 5 }
+    if arg == "--diag" { return 10 }
+    if arg == "--snapshot" { return 11 }
+    if arg == "--json" { return 12 }
+    if arg == "--help" || arg == "-h" { return 13 }
+    if arg == "--version" || arg == "-V" { return 14 }
+    if arg == "--interval" { return 15 }
+    -1
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { Sampler, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let mode: i64 = 0
+        let diag = false
+        let snapshot = false
+        let json = false
+        let interval_s: i64 = 2
+        let i: u64 = 0
+        while i < args.len() {
+            let arg = args[i]
+            if arg.starts_with("--interval=") {
+                let raw = arg[11..arg.len()].clone()
+                let parsed = parse_interval_s(raw)
+                if parsed < 0 {
+                    std.sys.Stdio.eprintln("blood-monitor: --interval harus integer 1..10 detik (got: $raw)")
+                    return 2
+                }
+                interval_s = parsed
+                i += 1
+                continue
+            }
+            let action = arg_action(arg)
+            if action >= 0 && action <= 5 { mode = action }
+            if action == 10 { diag = true }
+            if action == 11 { snapshot = true }
+            if action == 12 { json = true }
+            if action == 13 {
+                std.sys.Stdio.write_out(help_text())?
+                return 0
+            }
+            if action == 14 {
+                std.sys.Stdio.write_out(version_text())?
+                return 0
+            }
+            if action == 15 {
+                if i + 1 >= args.len() {
+                    std.sys.Stdio.eprintln("blood-monitor: --interval memerlukan angka 1..10")
+                    return 2
+                }
+                let raw = args[i + 1]
+                let parsed = parse_interval_s(raw)
+                if parsed < 0 {
+                    std.sys.Stdio.eprintln("blood-monitor: --interval harus integer 1..10 detik (got: $raw)")
+                    return 2
+                }
+                interval_s = parsed
+                i += 2
+                continue
+            }
+            if action < 0 {
+                std.sys.Stdio.eprintln("blood-monitor: opsi tidak dikenal: $arg")
+                std.sys.Stdio.eprintln(help_text())
+                return 2
+            }
+            i += 1
+        }
+        if snapshot && json {
+            std.sys.Stdio.eprintln("blood-monitor: --snapshot dan --json tidak bisa digabung")
+            return 2
+        }
+        if !snapshot && !json { return run_tui(mode, diag, interval_s) }
+        // One-shot rates need an interval: prime all counters, wait
+        // 1 s, sample. First-sample rates stay unavailable by design.
+        let _ = sample_live(0, true)
+        let _ = Sampler.wait_ms(1000)
+        let snap = sample_live(0, true)
+        if json {
+            std.sys.Stdio.write_out(snapshot_json(snap))?
+        } else {
+            std.sys.Stdio.write_out(snapshot_text(snap))?
+        }
+        0
+    }
+}
+
+test "cli args" {
+    assert arg_action("--tui") == 0
+    assert arg_action("--tui-no-net") == 1
+    assert arg_action("--tui-no-disk") == 2
+    assert arg_action("--tui-min") == 3
+    assert arg_action("--tui-no-thermal") == 4
+    assert arg_action("--tui-no-gpu") == 5
+    assert arg_action("--diag") == 10
+    assert arg_action("--snapshot") == 11
+    assert arg_action("--json") == 12
+    assert arg_action("--help") == 13
+    assert arg_action("-h") == 13
+    assert arg_action("--version") == 14
+    assert arg_action("-V") == 14
+    assert arg_action("--interval") == 15
+    assert arg_action("--bogus") == -1
+    assert arg_action("snapshot") == -1
+    assert parse_interval_s("1") == 1
+    assert parse_interval_s("2") == 2
+    assert parse_interval_s("10") == 10
+    assert parse_interval_s("0") == -1
+    assert parse_interval_s("11") == -1
+    assert parse_interval_s("abc") == -1
+    assert version_text().contains("blood-monitor 0.0.1")
+    assert help_text().contains("--snapshot")
+    assert help_text().contains("--interval")
+    assert help_text().contains("--tui-no-gpu")
+}
+
+test "per-core E/P snapshot text and json" {
+    let snap = Snapshot {
+        cpus: 4, uptime: 60, total_memory: 17179869184, cpu_x10: 250,
+        p_cores: 2, e_cores: 2, cpu_p_x10: 350, cpu_e_x10: 150,
+        core_pcts: [100, 200, 300, 400],
+        core_kinds: [CORE_E, CORE_E, CORE_P, CORE_P],
+    }
+    let txt = snapshot_text(snap)
+    assert txt.contains("cpu_clusters: P(2) 35.0%  E(2) 15.0%")
+    assert txt.contains("cpu_cores: E0 10.0% E1 20.0% P2 30.0% P3 40.0%")
+    let js = snapshot_json(snap)
+    assert js.contains("\"cpu_p_percent\":35.0")
+    assert js.contains("\"cpu_e_percent\":15.0")
+    assert js.contains("{\"id\":0,\"kind\":\"E\",\"percent\":10.0}")
+    assert js.contains("{\"id\":3,\"kind\":\"P\",\"percent\":40.0}")
+}
+
+test "formatter" {
+    assert format_bytes(-1) == "--"
+    assert format_bytes(542) == "542 B"
+    assert format_bytes(1536) == "1.5 KiB"
+    assert format_bytes(47360000) == "45.2 MiB"
+    assert format_rate(542) == "542 B/s"
+    assert format_rate(1010) == "1010 B/s"
+    assert format_rate(10240) == "10.0 KiB/s"
+    assert format_rate(-1) == "--"
+    assert format_percent_x10(-1) == "--"
+    assert format_percent_x10(0) == "0.0%"
+    assert format_percent_x10(123) == "12.3%"
+    assert format_percent_x10(1000) == "100.0%"
+}
+
+test "cpu delta seam" {
+    assert cpu_percent_x10_from_deltas(0, 0) == -1
+    assert cpu_percent_x10_from_deltas(10, 0) == -1
+    assert cpu_percent_x10_from_deltas(-1, 100) == -1
+    assert cpu_percent_x10_from_deltas(101, 100) == -1
+    assert cpu_percent_x10_from_deltas(0, 100) == 0
+    assert cpu_percent_x10_from_deltas(25, 100) == 250
+    assert cpu_percent_x10_from_deltas(100, 100) == 1000
+}
+
+test "sparkline history" {
+    assert spark_char(-1) == " "
+    assert spark_char(0) == "."
+    assert spark_char(500) == "+"
+    assert spark_char(1000) == "@"
+    assert spark_power_char(-1) == " "
+    assert spark_power_char(3700) == ":"
+    assert spark_power_char(13400) == "*"
+    let ph = history_push_power("", -1)
+    ph = history_push_power(ph, 3700)
+    assert ph == " :"
+    let h = ""
+    h = history_push(h, -1)
+    h = history_push(h, 500)
+    assert h == " +"
+    let full = ""
+    let i: i64 = 0
+    while i < 70 {
+        full = history_push(full, 100)
+        i += 1
+    }
+    assert full.len() == 60
+}
+
+test "snapshot json is honest about unavailable metrics and escapes strings" {
+    let s = snapshot_json(Snapshot {
+        cpus: 10, uptime: 60, total_memory: 17179869184,
+    })
+    assert s.contains("\"logical_cpus\":10")
+    assert s.contains("\"cpu_percent\":null")
+    assert s.contains("\"memory_used_bytes\":null")
+    assert s.contains("\"network_down_bps\":null")
+    assert s.contains("\"interface\":null")
+    assert s.contains("\"cpu_p\":null")
+    assert s.contains("\"system\":null")
+    assert s.contains("\"gpu_percent\":null")
+    assert s.contains("\"model\":null")
+    assert s.contains("\"status_ok\":null")
+    let t = snapshot_json(Snapshot {
+        cpus: 10, uptime: 60, total_memory: 17179869184, cpu_x10: 123,
+        mem_used: 8589934592, mem_app: 1, mem_wired: 2, mem_compressed: 3,
+        mem_cache: 4, mem_free: 5,
+        net_down: 1048576, net_up: 1024, net_sess_down: 10, net_sess_up: 20,
+        eth_name: "en0", eth_ip: "192.168.1.10", eth_down: 1048576,
+        eth_up: 1024, eth_sess_down: 10, eth_sess_up: 20,
+        wifi_name: "en1", wifi_ip: "192.168.1.11", wifi_down: 0, wifi_up: 0,
+        wifi_sess_down: 0, wifi_sess_up: 0,
+        disk_read: 2097152, disk_write: 1048576, disk_sess_read: 30,
+        disk_sess_write: 40, root_total: 100, root_used: 60, root_avail: 40,
+        temp_p: 543, temp_e: 490, temp_gpu: 430, temp_soc: 400,
+        temp_pmu2: 350, temp_ssd: 330, fan_rpm: 1000, fan_max: 4900,
+        power_system: 3800, power_adapter: 4000, soc_cpu: 1200,
+        soc_gpu: 300, soc_ane: 0, soc_dram: 400, soc_dcs: 100,
+        soc_package: 2100, gpu_x10: 123, smart_model: "APPLE \"SSD\"\\AP0256Z",
+        smart_status_ok: 1, smart_critical_warning: 0,
+        smart_percentage_used: 1, smart_wear_remaining: 99,
+        smart_spare: 100, smart_spare_threshold: 10,
+        smart_media_errors: 0, smart_written_tb_x100: 123,
+        smart_read_tb_x100: 456, smart_temp_c_x10: 322,
+        smart_power_cycles: 42, smart_power_on_hours: 1000,
+    })
+    assert t.contains("\"cpu_percent\":12.3")
+    assert t.contains("\"memory_used_bytes\":8589934592")
+    assert t.contains("\"interface\":\"en0\"")
+    assert t.contains("\"disk_read_bps\":2097152")
+    assert t.contains("\"cpu_p\":54.3")
+    assert t.contains("\"fan_rpm\":1000")
+    assert t.contains("\"system\":3800")
+    assert t.contains("\"package\":2100")
+    assert t.contains("\"gpu_percent\":12.3")
+    assert t.contains("\"model\":\"APPLE \\\"SSD\\\"\\\\AP0256Z\"")
+    assert t.contains("\"status_ok\":true")
+    assert t.contains("\"wear_remaining_percent\":99")
+}
+
+test "rate and session seams" {
+    assert rate_from_delta(1000, 0) == -1
+    assert rate_from_delta(1000, 399) == -1
+    assert rate_from_delta(1000, 15001) == -1
+    assert rate_from_delta(-5, 1000) == -1
+    assert rate_from_delta(0, 1000) == 0
+    assert rate_from_delta(2048, 2000) == 1024
+    assert session_total(100, 1000, 1500) == 600
+    assert session_total(100, 1500, 1000) == 100
+    assert spark_rate_char(-1) == " "
+    assert spark_rate_char(0) == "."
+    assert spark_rate_char(1048576) == "="
+    let h = history_push_rate("", -1)
+    h = history_push_rate(h, 1048576)
+    assert h == " ="
+}
+
+test "temperature aggregate and smoothing seams" {
+    // sentinel -4.5 C / 0.8 C filtered, max of the rest
+    assert temp_aggregate_x10(-45, 8, 430, 510, 0, 2) == 510
+    assert temp_aggregate_x10(-45, 8, 430, 510, 0, 3) == -1
+    assert temp_aggregate_x10(400, 420, 440, 460, 1, 4) == 430
+    assert temp_aggregate_x10(400, 420, 440, -1, 1, 3) == 420
+    assert temp_aggregate_x10(99, 1251, -1, -1, 1, 1) == -1
+    assert temp_aggregate_x10(100, 1250, -1, -1, 0, 2) == 1250
+    // trailing mean window (now-window, now]
+    assert trailing_mean_x10(0, 400, 5, 500, 10, 600, 10, 10) == 550
+    assert trailing_mean_x10(0, 400, 5, 500, 10, 600, 10, 5) == 600
+    assert trailing_mean_x10(0, 400, 1, 500, 2, 600, 20, 10) == -1
+    assert format_temp_x10(-1) == "--"
+    assert format_temp_x10(543) == "54.3 C"
+    assert format_watts_mw(-1) == "--"
+    assert format_watts_mw(3800) == "3.80 W"
+    assert format_watts_mw(12345) == "12.35 W"
+    assert valid_temp_x10(8) == -1
+    assert valid_watts_mw(600000) == -1
+}
+
+test "gpu and smart seams" {
+    assert valid_gpu_percent_x10(-1) == -1
+    assert valid_gpu_percent_x10(0) == 0
+    assert valid_gpu_percent_x10(123) == 123
+    assert valid_gpu_percent_x10(1000) == 1000
+    assert valid_gpu_percent_x10(1001) == -1
+    // all-zero SMART log is a failed read, not a healthy drive
+    assert smart_log_is_valid(0, 0, 0, 0, false) == false
+    assert smart_log_is_valid(100, 10, 1, 305, true) == true
+    assert smart_log_is_valid(101, 10, 1, 305, true) == false
+    assert smart_log_is_valid(100, 10, 101, 305, true) == false
+    assert smart_temp_k_is_valid(0) == false
+    assert smart_temp_k_is_valid(305) == true
+    assert smart_wear_remaining(0) == 100
+    assert smart_wear_remaining(1) == 99
+    assert smart_wear_remaining(100) == 0
+    assert smart_wear_remaining(150) == 0
+    assert smart_wear_remaining(-1) == -1
+    assert smart_status_ok(0, 100, 10, 1, 0) == true
+    assert smart_status_ok(1, 100, 10, 1, 0) == false
+    assert smart_status_ok(0, 5, 10, 1, 0) == false
+    assert smart_status_ok(0, 100, 10, 100, 0) == false
+    assert smart_status_ok(0, 100, 10, 1, 3) == false
+    // 1953125 data units * 512000 B = 1.0 TB
+    assert smart_tb_x100(1953125) == 100
+    assert smart_tb_x100(0) == 0
+    assert smart_tb_x100(-1) == -1
+    assert format_tb_x100(-1) == "--"
+    assert format_tb_x100(5) == "0.05 TB"
+    assert format_tb_x100(123) == "1.23 TB"
+    assert valid_smart_percent(100) == 100
+    assert valid_smart_percent(101) == -1
+}
