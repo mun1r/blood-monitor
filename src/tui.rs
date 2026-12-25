@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use crossterm::style::{Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, size, Clear, ClearType, EnterAlternateScreen,
     LeaveAlternateScreen,
@@ -21,6 +21,7 @@ use crate::sampler;
 pub enum Role {
     Text,
     Muted,
+    Border,
     Cpu,
     Gpu,
     Ram,
@@ -33,6 +34,7 @@ pub enum Role {
 pub struct Segment {
     pub text: String,
     pub role: Role,
+    pub bold: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,7 +47,11 @@ impl Line {
         Line {
             segments: segments
                 .into_iter()
-                .map(|(text, role)| Segment { text, role })
+                .map(|(text, role)| Segment {
+                    text,
+                    role,
+                    bold: false,
+                })
                 .collect(),
         }
     }
@@ -58,6 +64,20 @@ impl Line {
 
 fn seg(text: impl Into<String>, role: Role) -> (String, Role) {
     (text.into(), role)
+}
+
+impl Line {
+    fn bold_last(mut self) -> Self {
+        if let Some(last) = self.segments.last_mut() {
+            last.bold = true;
+        }
+        self
+    }
+}
+
+fn right_align(text: &str, width: usize) -> String {
+    let pad = width.saturating_sub(display_width(text));
+    format!("{}{text}", " ".repeat(pad))
 }
 
 fn display_width(text: &str) -> usize {
@@ -77,21 +97,51 @@ fn bar_line(
     fraction: Option<f64>,
     value: String,
     bar_width: usize,
+    value_width: usize,
     ascii: bool,
     role: Role,
 ) -> Line {
     let (filled, track) = bar(fraction, bar_width, ascii);
     Line::new(vec![
-        seg(pad_to(label, 6), Role::Text),
+        seg(pad_to(label, 6), role),
         seg(filled, role),
         seg(track, Role::Muted),
         seg("  ", Role::Text),
-        seg(value, Role::Text),
+        seg(right_align(&value, value_width), Role::Text),
     ])
+    .bold_last()
+}
+
+/// One labelled value whose right edge lands in the shared value column.
+/// Disk/Net get one row per direction so R/W and down/up sublabels form
+/// their own vertical column instead of two values floating on one line.
+fn value_line(
+    label: &str,
+    sublabel: &str,
+    value: String,
+    inner: usize,
+    value_width: usize,
+    role: Role,
+) -> Line {
+    let head = format!("{}{sublabel}", pad_to(label, 6));
+    let gap = inner
+        .saturating_sub(display_width(&head) + value_width)
+        .max(1);
+    Line::new(vec![
+        seg(pad_to(label, 6), role),
+        seg(sublabel.to_string(), Role::Muted),
+        seg(" ".repeat(gap), Role::Text),
+        seg(right_align(&value, value_width), Role::Text),
+    ])
+    .bold_last()
 }
 
 /// Render the panel as styled lines. Pure: terminal size and mode are
 /// inputs, so layout/unavailable states are unit-testable.
+///
+/// Geometry: a neutral rounded border, panel capped at 60 columns, and
+/// every value right-aligned in one shared column so Disk, Net, and
+/// Power read down a single edge.
 pub fn render_lines(
     snapshot: &Snapshot,
     interval_s: u64,
@@ -101,29 +151,54 @@ pub fn render_lines(
     ascii: bool,
 ) -> Vec<Line> {
     let width = (width as usize).max(20);
-    let content = width.min(56);
-    let wide = content >= 52;
-    let bar_width = if wide {
-        24
+    let panel = width.min(60);
+    let inner = panel.saturating_sub(4).max(16);
+    let wide = inner >= 48;
+    let value_width = if wide { 18 } else { 13 };
+    let bar_width = inner.saturating_sub(6 + 2 + value_width).max(6);
+    let compact = height <= 13;
+
+    let (tl, tr, bl, br, horiz, vert) = if ascii {
+        ("+", "+", "+", "+", "-", "|")
     } else {
-        content.saturating_sub(22).max(8)
+        ("╭", "╮", "╰", "╯", "─", "│")
     };
-    let compact = height <= 11;
+    let border_line = |left: &str, right: &str| {
+        Line::new(vec![seg(
+            format!("{left}{}{right}", horiz.repeat(panel.saturating_sub(2))),
+            Role::Border,
+        )])
+    };
+    let frame = |content: Line| {
+        let used: usize = content
+            .segments
+            .iter()
+            .map(|s| display_width(&s.text))
+            .sum();
+        let border_seg = |text: String| Segment {
+            text,
+            role: Role::Border,
+            bold: false,
+        };
+        let mut segments = vec![border_seg(format!("{vert} "))];
+        segments.extend(content.segments);
+        segments.push(border_seg(format!(
+            "{} {vert}",
+            " ".repeat(inner.saturating_sub(used))
+        )));
+        Line { segments }
+    };
+    let blank = || frame(Line::default());
 
     let dot = if ascii { "*" } else { "●" };
-    let title = format!("{dot} M4 Monitor");
     let right = if paused {
-        format!("paused · {interval_s}s")
+        format!("paused {} {interval_s}s", if ascii { "-" } else { "·" })
     } else {
         format!("{interval_s}s")
     };
-    let right = if ascii {
-        right.replace('·', "-")
-    } else {
-        right
-    };
-    let gap = content
-        .saturating_sub(display_width(&title) + display_width(&right))
+    let title_width = 2 + display_width("M4 Monitor");
+    let gap = inner
+        .saturating_sub(title_width + display_width(&right))
         .max(1);
     let header = Line::new(vec![
         seg(
@@ -138,110 +213,105 @@ pub fn render_lines(
     let cpu = bar_line(
         "CPU",
         snapshot.cpu_percent_x10.map(|v| v as f64 / 1000.0),
-        format!("{:>6}", format_percent_x10(snapshot.cpu_percent_x10)),
+        format_percent_x10(snapshot.cpu_percent_x10),
         bar_width,
+        value_width,
         ascii,
         Role::Cpu,
     );
     let gpu = bar_line(
         "GPU",
         snapshot.gpu_percent_x10.map(|v| v as f64 / 1000.0),
-        format!("{:>6}", format_percent_x10(snapshot.gpu_percent_x10)),
+        format_percent_x10(snapshot.gpu_percent_x10),
         bar_width,
+        value_width,
         ascii,
         Role::Gpu,
     );
+    let ram_value = if wide {
+        format_ram(snapshot)
+    } else {
+        format_ram(snapshot).replace(" GiB / ", "/")
+    };
     let ram = bar_line(
         "RAM",
         snapshot.ram_fraction(),
-        format_ram(snapshot),
+        ram_value,
         bar_width,
+        value_width,
         ascii,
         Role::Ram,
     );
 
-    let disk_r = format_rate(snapshot.disk_read_bps);
-    let disk_w = format_rate(snapshot.disk_write_bps);
-    let net_d = format_rate(snapshot.network_down_bps);
-    let net_u = format_rate(snapshot.network_up_bps);
     let (down, up) = if ascii { ("v", "^") } else { ("↓", "↑") };
+    let io_lines = vec![
+        value_line(
+            "Disk",
+            "R",
+            format_rate(snapshot.disk_read_bps),
+            inner,
+            value_width,
+            Role::Io,
+        ),
+        value_line(
+            "",
+            "W",
+            format_rate(snapshot.disk_write_bps),
+            inner,
+            value_width,
+            Role::Io,
+        ),
+        value_line(
+            "Net",
+            down,
+            format_rate(snapshot.network_down_bps),
+            inner,
+            value_width,
+            Role::Io,
+        ),
+        value_line(
+            "",
+            up,
+            format_rate(snapshot.network_up_bps),
+            inner,
+            value_width,
+            Role::Io,
+        ),
+    ];
 
-    let mut io_lines = Vec::new();
-    if wide {
-        io_lines.push(Line::new(vec![
-            seg(pad_to("Disk", 6), Role::Text),
-            seg("R ".to_string(), Role::Io),
-            seg(pad_to(&disk_r, 14), Role::Text),
-            seg("W ".to_string(), Role::Io),
-            seg(disk_w, Role::Text),
-        ]));
-        io_lines.push(Line::new(vec![
-            seg(pad_to("Net", 6), Role::Text),
-            seg(format!("{down} "), Role::Io),
-            seg(pad_to(&net_d, 14), Role::Text),
-            seg(format!("{up} "), Role::Io),
-            seg(net_u, Role::Text),
-        ]));
-    } else {
-        io_lines.push(Line::new(vec![
-            seg(pad_to("Disk", 6), Role::Text),
-            seg("R ".to_string(), Role::Io),
-            seg(disk_r, Role::Text),
-        ]));
-        io_lines.push(Line::new(vec![
-            seg(" ".repeat(6), Role::Text),
-            seg("W ".to_string(), Role::Io),
-            seg(disk_w, Role::Text),
-        ]));
-        io_lines.push(Line::new(vec![
-            seg(pad_to("Net", 6), Role::Text),
-            seg(format!("{down} "), Role::Io),
-            seg(net_d, Role::Text),
-        ]));
-        io_lines.push(Line::new(vec![
-            seg(" ".repeat(6), Role::Text),
-            seg(format!("{up} "), Role::Io),
-            seg(net_u, Role::Text),
-        ]));
-    }
-
-    let power_value = format_power_mw(snapshot.power_mw);
-    let power_col = if wide { 38 } else { content };
-    let power_gap = power_col
-        .saturating_sub(5 + display_width(&power_value))
-        .max(1);
-    let power = Line::new(vec![
-        seg("Power".to_string(), Role::Text),
-        seg(" ".repeat(power_gap), Role::Text),
-        seg(power_value, Role::Power),
-    ]);
+    let power = value_line(
+        "Power",
+        "",
+        format_power_mw(snapshot.power_mw),
+        inner,
+        value_width,
+        Role::Power,
+    );
 
     let sep = if ascii { " - " } else { " · " };
     let pause_hint = if paused { "resume" } else { "pause" };
-    let footer_text = if content >= 34 {
-        format!("q quit{sep}space {pause_hint}{sep}+/- {interval_s}s")
+    let footer_text = if inner >= 36 {
+        format!("q quit{sep}space {pause_hint}{sep}+/- interval")
     } else {
         format!("q{sep}space{sep}+/-")
     };
     let footer = Line::new(vec![seg(footer_text, Role::Muted)]);
 
-    let mut lines = vec![header];
+    let mut lines = vec![border_line(tl, tr), frame(header)];
     if !compact {
-        lines.push(Line::default());
+        lines.push(blank());
     }
-    lines.extend([cpu, gpu, ram]);
+    lines.extend([cpu, gpu, ram].into_iter().map(frame));
     if !compact {
-        lines.push(Line::default());
+        lines.push(blank());
     }
-    lines.extend(io_lines);
+    lines.extend(io_lines.into_iter().map(frame));
+    lines.push(frame(power));
     if !compact {
-        lines.push(Line::default());
+        lines.push(blank());
     }
-    lines.push(power);
-    if !compact {
-        lines.push(Line::default());
-    }
-    lines.push(footer);
+    lines.push(frame(footer));
+    lines.push(border_line(bl, br));
     lines
 }
 
@@ -284,6 +354,11 @@ fn role_color(role: Role) -> Color {
             g: 95,
             b: 137,
         },
+        Role::Border => Color::Rgb {
+            r: 65,
+            g: 72,
+            b: 104,
+        },
         Role::Cpu => Color::Rgb {
             r: 122,
             g: 162,
@@ -304,10 +379,11 @@ fn role_color(role: Role) -> Color {
             g: 207,
             b: 255,
         },
+        // Gold, distinct from any amber warning tone.
         Role::Power => Color::Rgb {
-            r: 224,
-            g: 175,
-            b: 104,
+            r: 212,
+            g: 160,
+            b: 23,
         },
         Role::Live => Color::Rgb {
             r: 158,
@@ -376,13 +452,26 @@ fn draw(
 ) -> io::Result<()> {
     let (width, height) = size().unwrap_or((80, 24));
     let lines = render_lines(snapshot, interval_s, paused, width, height, ascii);
+    let panel_width = lines
+        .iter()
+        .map(|l| {
+            l.segments
+                .iter()
+                .map(|s| display_width(&s.text))
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    let x_offset = (width as usize).saturating_sub(panel_width) / 2;
+    let y_offset = (height as usize).saturating_sub(lines.len()) / 2;
     stdout.queue(Clear(ClearType::All))?;
     for (row, line) in lines.iter().enumerate() {
+        let row = row + y_offset;
         if row >= height as usize {
             break;
         }
-        stdout.queue(MoveTo(0, row as u16))?;
-        let mut remaining = width as usize;
+        stdout.queue(MoveTo(x_offset as u16, row as u16))?;
+        let mut remaining = (width as usize).saturating_sub(x_offset);
         for segment in &line.segments {
             if remaining == 0 {
                 break;
@@ -391,8 +480,14 @@ fn draw(
             remaining -= text.chars().count();
             if color {
                 stdout.queue(SetForegroundColor(role_color(segment.role)))?;
+                if segment.bold {
+                    stdout.queue(SetAttribute(Attribute::Bold))?;
+                }
             }
             stdout.queue(Print(text))?;
+            if color && segment.bold {
+                stdout.queue(SetAttribute(Attribute::NormalIntensity))?;
+            }
         }
         if color {
             stdout.queue(ResetColor)?;
@@ -496,25 +591,43 @@ mod tests {
     #[test]
     fn approved_layout() {
         let lines = plain(&render_lines(&sample_snapshot(), 2, false, 80, 24, false));
-        assert!(lines[0].starts_with("● M4 Monitor"));
-        assert!(lines[0].ends_with("2s"));
-        assert!(lines[2].starts_with("CPU   "));
-        assert!(lines[2].ends_with("12.3%"));
-        assert!(lines[3].starts_with("GPU   "));
-        assert!(lines[3].ends_with("14.0%"));
-        assert!(lines[4].starts_with("RAM   "));
-        assert!(lines[4].contains("9.3 GiB / 16.0 GiB"));
-        assert!(lines[6].contains("Disk  R 2.0 MiB/s"));
-        assert!(lines[6].contains("W 1.0 MiB/s"));
-        assert!(lines[7].contains("Net   ↓ 1.0 MiB/s"));
-        assert!(lines[7].contains("↑ 128.0 KiB/s"));
-        assert!(lines[9].starts_with("Power"));
-        assert!(lines[9].ends_with("3.70 W"));
-        assert!(lines[11].contains("q quit"));
+        // Neutral rounded border, panel capped at 60 columns.
+        assert!(lines[0].starts_with('╭') && lines[0].ends_with('╮'));
+        assert_eq!(lines[0].chars().count(), 60);
+        assert!(lines.last().unwrap().starts_with('╰'));
+        assert!(lines[1].contains("● M4 Monitor"));
+        assert!(lines[1].contains("2s"));
+        // Every value ends in the same right-hand column.
+        let value_rows = [3usize, 4, 5, 7, 8, 9, 10, 11];
+        for row in value_rows {
+            assert_eq!(
+                lines[row].chars().count(),
+                60,
+                "row {row} not full panel width: {:?}",
+                lines[row]
+            );
+            assert!(lines[row].ends_with(" │"), "row {row}: {:?}", lines[row]);
+        }
+        assert!(lines[3].contains("CPU") && lines[3].contains("12.3% │"));
+        assert!(lines[4].contains("GPU") && lines[4].contains("14.0% │"));
+        assert!(lines[5].contains("RAM") && lines[5].contains("9.3 GiB / 16.0 GiB │"));
+        // Disk/Net: one direction per row, sublabels in one column.
+        assert!(lines[7].contains("Disk  R") && lines[7].contains("2.0 MiB/s │"));
+        assert!(lines[8].contains("W") && lines[8].contains("1.0 MiB/s │"));
+        assert!(lines[9].contains("Net   ↓") && lines[9].contains("1.0 MiB/s │"));
+        assert!(lines[10].contains("↑") && lines[10].contains("128.0 KiB/s │"));
+        let sublabel_col = |row: usize, ch: char| lines[row].chars().position(|c| c == ch).unwrap();
+        assert_eq!(sublabel_col(7, 'R'), sublabel_col(8, 'W'));
+        assert_eq!(sublabel_col(7, 'R'), sublabel_col(9, '↓'));
+        assert_eq!(sublabel_col(7, 'R'), sublabel_col(10, '↑'));
+        assert!(lines[11].contains("Power") && lines[11].contains("3.70 W │"));
+        assert!(lines[13].contains("q quit"));
         let all = lines.join("\n");
-        for forbidden in ["NPU", "ANE", "SMART", "fan", "load"] {
+        for forbidden in ["NPU", "ANE", "SMART", "fan", "load", "tick"] {
             assert!(!all.contains(forbidden), "unexpected {forbidden}");
         }
+        // Bar track is the quiet rule, not the dotted block.
+        assert!(all.contains('─') && !all.contains('░'));
     }
 
     #[test]
@@ -532,13 +645,22 @@ mod tests {
     fn narrow_and_ascii_layout() {
         let lines = plain(&render_lines(&sample_snapshot(), 2, true, 36, 24, true));
         let all = lines.join("\n");
-        assert!(all.starts_with("* M4 Monitor"));
+        assert!(all.starts_with('+'));
+        assert!(all.contains("* M4 Monitor"));
         assert!(all.contains("paused - 2s"));
-        assert!(all.contains("Disk  R 2.0 MiB/s"));
-        assert!(all.contains("W 1.0 MiB/s"));
-        assert!(all.contains("Net   v 1.0 MiB/s"));
-        assert!(all.contains("^ 128.0 KiB/s"));
+        assert!(all.contains("Disk  R"));
+        assert!(all.contains("2.0 MiB/s |"));
+        assert!(all.contains("W"));
+        assert!(all.contains("1.0 MiB/s |"));
+        assert!(all.contains("Net   v"));
+        assert!(all.contains("^"));
+        assert!(all.contains("128.0 KiB/s |"));
+        assert!(all.contains("Power") && all.contains("3.70 W |"));
         assert!(all.is_ascii());
+        // Nothing truncates at this width: every row fits the panel.
+        for line in &lines {
+            assert!(line.chars().count() <= 36, "too wide: {line:?}");
+        }
     }
 
     #[test]

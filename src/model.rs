@@ -158,7 +158,7 @@ pub fn bar(fraction: Option<f64>, width: usize, ascii: bool) -> (String, String)
         filled.push(EIGHTHS[rem]);
         used += 1;
     }
-    (filled, "░".repeat(width - used))
+    (filled, "─".repeat(width - used))
 }
 
 #[cfg(test)]
@@ -240,9 +240,9 @@ mod tests {
 
     #[test]
     fn bars() {
-        assert_eq!(bar(Some(0.0), 10, false), (String::new(), "░".repeat(10)));
+        assert_eq!(bar(Some(0.0), 10, false), (String::new(), "─".repeat(10)));
         assert_eq!(bar(Some(1.0), 10, false), ("█".repeat(10), String::new()));
-        assert_eq!(bar(None, 10, false), (String::new(), "░".repeat(10)));
+        assert_eq!(bar(None, 10, false), (String::new(), "─".repeat(10)));
         let (filled, track) = bar(Some(0.5), 10, false);
         assert_eq!(filled.chars().count() + track.chars().count(), 10);
         assert_eq!(bar(Some(0.5), 10, true), ("#####".into(), "-----".into()));
