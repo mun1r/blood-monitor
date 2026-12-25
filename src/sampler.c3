@@ -215,9 +215,28 @@ fn String Snapshot.wifi_name(&self) => (String)self.wifi_name_buf[:self.wifi_nam
 fn String Snapshot.wifi_ip(&self) => (String)self.wifi_ip_buf[:self.wifi_ip_len];
 fn String Snapshot.smart_model(&self) => (String)self.smart_model_buf[:self.smart_model_len];
 
-fn usz copy_sampler_text(long kind, char[64]* dst)
+enum SampleMode : int
 {
-	long n = probe_copy_text(kind, (char*)dst, 64);
+	FULL,
+	NO_NET,
+	NO_DISK,
+	MINIMAL,
+	NO_THERMAL,
+	NO_GPU,
+}
+
+enum TextKind : long
+{
+	ETH_NAME,
+	ETH_IP,
+	WIFI_NAME,
+	WIFI_IP,
+	SMART_MODEL,
+}
+
+fn usz copy_sampler_text(TextKind kind, char[64]* dst)
+{
+	long n = probe_copy_text((long)kind, (char*)dst, 64);
 	if (n <= 0) return 0;
 	return n > 64 ? 64 : (usz)n;
 }
@@ -235,7 +254,7 @@ fn String core_kind_tag(char k)
 	return "C";
 }
 
-fn Snapshot sample_live(int mode, bool force_thermal)
+fn Snapshot sample_live(SampleMode mode, bool force_thermal)
 {
 	probe_check_wake();
 	probe_loadavg_refresh();
@@ -246,14 +265,14 @@ fn Snapshot sample_live(int mode, bool force_thermal)
 	s.core_count = n_cores > 0 ? (n_cores > (long)MAX_CORES ? MAX_CORES : (usz)n_cores) : 0;
 
 	probe_memory_refresh();
-	if (mode != 1 && mode != 3) probe_network_refresh();
-	if (mode != 2 && mode != 3) probe_disk_refresh();
-	if (mode != 3 && mode != 4)
+	if (mode != SampleMode.NO_NET && mode != SampleMode.MINIMAL) probe_network_refresh();
+	if (mode != SampleMode.NO_DISK && mode != SampleMode.MINIMAL) probe_disk_refresh();
+	if (mode != SampleMode.MINIMAL && mode != SampleMode.NO_THERMAL)
 	{
 		if (force_thermal) { probe_thermal_refresh_force(); } else { probe_thermal_refresh(); }
 	}
-	if (mode != 3 && mode != 5) probe_gpu_refresh();
-	if (mode != 2 && mode != 3 && mode != 5) probe_smart_refresh();
+	if (mode != SampleMode.MINIMAL && mode != SampleMode.NO_GPU) probe_gpu_refresh();
+	if (mode != SampleMode.NO_DISK && mode != SampleMode.MINIMAL && mode != SampleMode.NO_GPU) probe_smart_refresh();
 
 	s.cpus = probe_logical_cpus();
 	s.uptime = probe_uptime_seconds();
@@ -276,14 +295,14 @@ fn Snapshot sample_live(int mode, bool force_thermal)
 	s.net_up = valid_nonneg(probe_net_up_bps());
 	s.net_sess_down = valid_nonneg(probe_net_session_down_bytes());
 	s.net_sess_up = valid_nonneg(probe_net_session_up_bytes());
-	s.eth_name_len = copy_sampler_text(0, &s.eth_name_buf);
-	s.eth_ip_len = copy_sampler_text(1, &s.eth_ip_buf);
+	s.eth_name_len = copy_sampler_text(TextKind.ETH_NAME, &s.eth_name_buf);
+	s.eth_ip_len = copy_sampler_text(TextKind.ETH_IP, &s.eth_ip_buf);
 	s.eth_down = valid_nonneg(probe_eth_down_bps());
 	s.eth_up = valid_nonneg(probe_eth_up_bps());
 	s.eth_sess_down = valid_nonneg(probe_eth_session_down_bytes());
 	s.eth_sess_up = valid_nonneg(probe_eth_session_up_bytes());
-	s.wifi_name_len = copy_sampler_text(2, &s.wifi_name_buf);
-	s.wifi_ip_len = copy_sampler_text(3, &s.wifi_ip_buf);
+	s.wifi_name_len = copy_sampler_text(TextKind.WIFI_NAME, &s.wifi_name_buf);
+	s.wifi_ip_len = copy_sampler_text(TextKind.WIFI_IP, &s.wifi_ip_buf);
 	s.wifi_down = valid_nonneg(probe_wifi_down_bps());
 	s.wifi_up = valid_nonneg(probe_wifi_up_bps());
 	s.wifi_sess_down = valid_nonneg(probe_wifi_session_down_bytes());
@@ -315,7 +334,7 @@ fn Snapshot sample_live(int mode, bool force_thermal)
 	s.gpu_renderer_x10 = valid_pct_x10(probe_gpu_renderer_x10());
 	s.gpu_tiler_x10 = valid_pct_x10(probe_gpu_tiler_x10());
 	s.gpu_mem_in_use = probe_gpu_mem_in_use_bytes();
-	s.smart_model_len = copy_sampler_text(4, &s.smart_model_buf);
+	s.smart_model_len = copy_sampler_text(TextKind.SMART_MODEL, &s.smart_model_buf);
 	s.smart_status_ok = probe_smart_status_ok();
 	s.smart_critical_warning = probe_smart_critical_warning();
 	s.smart_percentage_used = valid_smart_pct(probe_smart_percentage_used());

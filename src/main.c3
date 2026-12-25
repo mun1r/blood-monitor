@@ -34,27 +34,45 @@ fn long parse_interval_s(String raw)
 	return (n >= 1 && n <= 10) ? n : -1;
 }
 
-fn int arg_action(String arg)
+enum CliAction : int
 {
-	if (arg == "--tui") return 0;
-	if (arg == "--tui-no-net") return 1;
-	if (arg == "--tui-no-disk") return 2;
-	if (arg == "--tui-min") return 3;
-	if (arg == "--tui-no-thermal") return 4;
-	if (arg == "--tui-no-gpu") return 5;
-	if (arg == "--diag") return 10;
-	if (arg == "--snapshot") return 11;
-	if (arg == "--json") return 12;
-	if (arg == "--help" || arg == "-h") return 13;
-	if (arg == "--version" || arg == "-V") return 14;
-	if (arg == "--interval") return 15;
-	if (arg == "--compact" || arg == "-c") return 16;
-	return -1;
+	UNKNOWN,
+	TUI_FULL,
+	TUI_NO_NET,
+	TUI_NO_DISK,
+	TUI_MIN,
+	TUI_NO_THERMAL,
+	TUI_NO_GPU,
+	DIAG,
+	SNAPSHOT,
+	JSON,
+	HELP,
+	VERSION,
+	INTERVAL,
+	COMPACT,
+}
+
+fn CliAction arg_action(String arg)
+{
+	if (arg == "--tui") return CliAction.TUI_FULL;
+	if (arg == "--tui-no-net") return CliAction.TUI_NO_NET;
+	if (arg == "--tui-no-disk") return CliAction.TUI_NO_DISK;
+	if (arg == "--tui-min") return CliAction.TUI_MIN;
+	if (arg == "--tui-no-thermal") return CliAction.TUI_NO_THERMAL;
+	if (arg == "--tui-no-gpu") return CliAction.TUI_NO_GPU;
+	if (arg == "--diag") return CliAction.DIAG;
+	if (arg == "--snapshot") return CliAction.SNAPSHOT;
+	if (arg == "--json") return CliAction.JSON;
+	if (arg == "--help" || arg == "-h") return CliAction.HELP;
+	if (arg == "--version" || arg == "-V") return CliAction.VERSION;
+	if (arg == "--interval") return CliAction.INTERVAL;
+	if (arg == "--compact" || arg == "-c") return CliAction.COMPACT;
+	return CliAction.UNKNOWN;
 }
 
 fn int main(String[] args)
 {
-	int mode = 0;
+	SampleMode mode = SampleMode.FULL;
 	bool diag = false;
 	bool compact = false;
 	bool snapshot = false;
@@ -76,34 +94,39 @@ fn int main(String[] args)
 			interval_s = parsed;
 			continue;
 		}
-		int action = arg_action(arg);
-		if (action >= 0 && action <= 5) { mode = action; continue; }
-		if (action == 10) { diag = true; continue; }
-		if (action == 11) { snapshot = true; continue; }
-		if (action == 12) { json = true; continue; }
-		if (action == 13) { io::print(help_text()); return 0; }
-		if (action == 14) { io::print(version_text()); return 0; }
-		if (action == 16) { compact = true; continue; }
-		if (action == 15)
+		switch (arg_action(arg))
 		{
-			if (i + 1 >= args.len)
-			{
-				io::eprintn("m4-monitor: --interval memerlukan angka 1..10");
+			case TUI_FULL:       mode = SampleMode.FULL;
+			case TUI_NO_NET:     mode = SampleMode.NO_NET;
+			case TUI_NO_DISK:    mode = SampleMode.NO_DISK;
+			case TUI_MIN:        mode = SampleMode.MINIMAL;
+			case TUI_NO_THERMAL: mode = SampleMode.NO_THERMAL;
+			case TUI_NO_GPU:     mode = SampleMode.NO_GPU;
+			case DIAG:           diag = true;
+			case SNAPSHOT:       snapshot = true;
+			case JSON:           json = true;
+			case HELP:           io::print(help_text()); return 0;
+			case VERSION:        io::print(version_text()); return 0;
+			case COMPACT:        compact = true;
+			case INTERVAL:
+				if (i + 1 >= args.len)
+				{
+					io::eprintn("m4-monitor: --interval memerlukan angka 1..10");
+					return 2;
+				}
+				String raw = args[++i];
+				long parsed = parse_interval_s(raw);
+				if (parsed < 0)
+				{
+					io::eprintfn("m4-monitor: --interval harus integer 1..10 detik (got: %s)", raw);
+					return 2;
+				}
+				interval_s = parsed;
+			case UNKNOWN:
+				io::eprintfn("m4-monitor: opsi tidak dikenal: %s", arg);
+				io::eprint(help_text());
 				return 2;
-			}
-			String raw = args[++i];
-			long parsed = parse_interval_s(raw);
-			if (parsed < 0)
-			{
-				io::eprintfn("m4-monitor: --interval harus integer 1..10 detik (got: %s)", raw);
-				return 2;
-			}
-			interval_s = parsed;
-			continue;
 		}
-		io::eprintfn("m4-monitor: opsi tidak dikenal: %s", arg);
-		io::eprint(help_text());
-		return 2;
 	}
 
 	if (snapshot && json)
@@ -115,9 +138,9 @@ fn int main(String[] args)
 	if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact);
 
 	// One-shot rates need a 1 s interval: prime counters, sleep, sample.
-	(void)sample_live(0, true);
+	(void)sample_live(SampleMode.FULL, true);
 	probe_wait_ms(1000);
-	Snapshot snap = sample_live(0, true);
+	Snapshot snap = sample_live(SampleMode.FULL, true);
 	if (json)
 	{
 		io::print(snapshot_json(&snap));

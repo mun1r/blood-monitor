@@ -35,6 +35,7 @@ fi
 
 cd "$ROOT"
 sh ./scripts/check-ffi.sh
+sh ./scripts/test-c.sh
 # shellcheck disable=SC2086
 "$C3C" test $EXTRA_ARGS
 # shellcheck disable=SC2086

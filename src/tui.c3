@@ -32,6 +32,13 @@ const uint INK_GPU    = 0xf48fb1;
 const uint INK_AMBER  = 0xe0af68;
 const uint INK_RED    = 0xf7768e;
 
+enum KeyAction : int
+{
+	NOOP,
+	REDRAW,
+	QUIT,
+}
+
 struct TuiState
 {
 	Snapshot snap;
@@ -40,7 +47,7 @@ struct TuiState
 	History net_history;
 	History power_history;
 	ulong ticks;
-	int mode;
+	SampleMode mode;
 	long interval_s;
 	bool paused;
 	bool compact;
@@ -722,37 +729,18 @@ fn String compact_temp(long x10, bool ascii)
 	return string::tformat("%d.%d%s", x10 / 10, x10 % 10, ascii ? "C" : "°");
 }
 
-fn String render_compact_frame(TuiState* s, long width, long height)
+fn void append_compact_temp(Line* l, TuiState* s, String prefix, long x10)
 {
-	bool bordered = width >= 56;
-	long eff_w = width > 84 ? 84 : width;
-	long raw_pad = width > 40 ? 1 + (width - eff_w) / 2 : 0;
-	long side_pad = raw_pad > 60 ? 60 : raw_pad;
-	long content_w = width - side_pad * 2;
-	if (content_w < 20) content_w = 20;
-	long inner_w = bordered ? (content_w > 24 ? content_w - 4 : content_w) : content_w;
-	long bar_w = inner_w >= 68 ? 14 : (inner_w >= 54 ? 10 : (inner_w >= 40 ? 6 : 4));
+	l.dim(s, prefix);
+	bool hot = x10 >= 700;
+	l.acc(s, hot ? temp_hex(x10) : INK_TEXT, hot, compact_temp(x10, s.ascii));
+}
 
+fn Line build_header_line(TuiState* s, long content_w, String meta)
+{
 	String sep = s.ascii ? " | " : " · ";
 	String dot = s.ascii ? "*" : "●";
 	uint dot_hex = s.paused ? INK_AMBER : INK_LIVE;
-	String dn = s.ascii ? "v" : "↓";
-	String up_s = s.ascii ? "^" : "↑";
-	String load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100);
-	String up = uptime_str(s.snap.uptime);
-
-	DString frame = dstring::temp_with_capacity(8192);
-	frame.append_string("\x1b[?2026h\x1b[H");
-
-	// Optical vertical centering in tall windows; flush top in split panes.
-	long card_rows = (long)(bordered ? 10 : 8) + 2 + (long)(s.diag ? 1 : 0);
-	long top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
-	for (long t = 0; t < top_pad; t++) frame.append_string("\x1b[K\r\n");
-
-	// Header (strictly bounded to content_w; refresh interval lives in footer)
-	String meta = content_w >= 44
-		? string::tformat("load %s%sup %s", load, sep, up)
-		: string::tformat("up %s", up);
 	Line hdr = line_bounded(content_w);
 	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
 	hdr.acc(s, INK_CPU, true, "M4 Monitor");
@@ -768,6 +756,64 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	{
 		hdr.dim(s, string::tformat("%s%s", sep, meta));
 	}
+	return hdr;
+}
+
+fn Line build_footer_line(TuiState* s, long content_w, String mode_hint)
+{
+	String sep = s.ascii ? " | " : " · ";
+	String phint = s.paused ? "resume" : "pause";
+	String fright = s.paused ? "paused" : string::tformat("refresh %ds%stherm/power 6s", s.interval_s, sep);
+	Line ftr = line_bounded(content_w);
+	ftr.acc(s, INK_KEY, true, "q"); ftr.dim(s, string::tformat(" quit%s", sep));
+	ftr.acc(s, INK_KEY, true, "c"); ftr.dim(s, string::tformat(" %s%s", mode_hint, sep));
+	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
+	ftr.acc(s, INK_KEY, true, "+/-"); ftr.dim(s, " interval");
+	long fgap = content_w - ftr.cols - utf8_cols(fright);
+	if (fgap <= 1 && !s.paused)
+	{
+		fright = string::tformat("refresh %ds", s.interval_s);
+		fgap = content_w - ftr.cols - utf8_cols(fright);
+	}
+	if (fgap > 1)
+	{
+		ftr.buf.append_char_repeat(' ', (sz)fgap);
+		ftr.cols += fgap;
+		ftr.dim(s, fright);
+	}
+	return ftr;
+}
+
+fn String render_compact_frame(TuiState* s, long width, long height)
+{
+	bool bordered = width >= 56;
+	long eff_w = width > 84 ? 84 : width;
+	long raw_pad = width > 40 ? 1 + (width - eff_w) / 2 : 0;
+	long side_pad = raw_pad > 60 ? 60 : raw_pad;
+	long content_w = width - side_pad * 2;
+	if (content_w < 20) content_w = 20;
+	long inner_w = bordered ? (content_w > 24 ? content_w - 4 : content_w) : content_w;
+	long bar_w = inner_w >= 68 ? 14 : (inner_w >= 54 ? 10 : (inner_w >= 40 ? 6 : 4));
+
+	String sep = s.ascii ? " | " : " · ";
+	String dn = s.ascii ? "v" : "↓";
+	String up_s = s.ascii ? "^" : "↑";
+	String load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100);
+	String up = uptime_str(s.snap.uptime);
+
+	DString frame = dstring::temp_with_capacity(8192);
+	frame.append_string("\x1b[?2026h\x1b[H");
+
+	// Optical vertical centering in tall windows; flush top in split panes.
+	long card_rows = (long)(bordered ? 10 : 8) + 2 + (long)(s.diag ? 1 : 0);
+	long top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
+	for (long t = 0; t < top_pad; t++) frame.append_string("\x1b[K\r\n");
+
+	// Header (shared with full mode; refresh interval lives in footer)
+	String meta = content_w >= 44
+		? string::tformat("load %s%sup %s", load, sep, up)
+		: string::tformat("up %s", up);
+	Line hdr = build_header_line(s, content_w, meta);
 	frame.append_char_repeat(' ', (sz)side_pad);
 	frame.append_string(hdr.buf.str_view());
 	frame.append_string("\x1b[K\r\n");
@@ -864,10 +910,10 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	// 6. Thermal + Fan (consistent separators and explicit GPU label)
 	Line r_thm = line_bounded(inner_w);
 	r_thm.acc(s, INK_THERM, true, "Thermal ");
-	r_thm.dim(s, "P "); r_thm.acc(s, s.snap.temp_p >= 700 ? temp_hex(s.snap.temp_p) : INK_TEXT, s.snap.temp_p >= 700, compact_temp(s.snap.temp_p, s.ascii));
-	r_thm.dim(s, string::tformat("%sE ", sep)); r_thm.acc(s, s.snap.temp_e >= 700 ? temp_hex(s.snap.temp_e) : INK_TEXT, s.snap.temp_e >= 700, compact_temp(s.snap.temp_e, s.ascii));
-	r_thm.dim(s, string::tformat("%sGPU ", sep)); r_thm.acc(s, s.snap.temp_gpu >= 700 ? temp_hex(s.snap.temp_gpu) : INK_TEXT, s.snap.temp_gpu >= 700, compact_temp(s.snap.temp_gpu, s.ascii));
-	r_thm.dim(s, string::tformat("%sSoC ", sep)); r_thm.acc(s, s.snap.temp_soc >= 700 ? temp_hex(s.snap.temp_soc) : INK_TEXT, s.snap.temp_soc >= 700, compact_temp(s.snap.temp_soc, s.ascii));
+	append_compact_temp(&r_thm, s, "P ", s.snap.temp_p);
+	append_compact_temp(&r_thm, s, string::tformat("%sE ", sep), s.snap.temp_e);
+	append_compact_temp(&r_thm, s, string::tformat("%sGPU ", sep), s.snap.temp_gpu);
+	append_compact_temp(&r_thm, s, string::tformat("%sSoC ", sep), s.snap.temp_soc);
 	if (inner_w >= 58)
 	{
 		r_thm.dim(s, string::tformat("%sFan ", sep));
@@ -909,26 +955,8 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 		frame.append_string("\x1b[K\r\n");
 	}
 
-	// Footer (strictly bounded to content_w)
-	String phint = s.paused ? "resume" : "pause";
-	String fright = s.paused ? "paused" : string::tformat("refresh %ds%stherm/power 6s", s.interval_s, sep);
-	Line ftr = line_bounded(content_w);
-	ftr.acc(s, INK_KEY, true, "q"); ftr.dim(s, string::tformat(" quit%s", sep));
-	ftr.acc(s, INK_KEY, true, "c"); ftr.dim(s, string::tformat(" full%s", sep));
-	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
-	ftr.acc(s, INK_KEY, true, "+/-"); ftr.dim(s, " interval");
-	long fgap = content_w - ftr.cols - utf8_cols(fright);
-	if (fgap <= 1 && !s.paused)
-	{
-		fright = string::tformat("refresh %ds", s.interval_s);
-		fgap = content_w - ftr.cols - utf8_cols(fright);
-	}
-	if (fgap > 1)
-	{
-		ftr.buf.append_char_repeat(' ', (sz)fgap);
-		ftr.cols += fgap;
-		ftr.dim(s, fright);
-	}
+	// Footer (shared with full mode)
+	Line ftr = build_footer_line(s, content_w, "full");
 	frame.append_char_repeat(' ', (sz)side_pad);
 	frame.append_string(ftr.buf.str_view());
 	frame.append_string("\x1b[K");
@@ -939,7 +967,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 		frame.append_char_repeat(' ', (sz)side_pad);
 		Line dl = line_bounded(content_w);
 		dl.dim(s, string::tformat("diag mode %d (compact): net %dms disk %dms therm %dms gpu %dms smart %dms wake %d tick %d",
-			s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms, s.wake_count, s.ticks));
+			(int)s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms, s.wake_count, s.ticks));
 		frame.append_string(dl.buf.str_view());
 		frame.append_string("\x1b[K");
 	}
@@ -976,33 +1004,17 @@ fn String render_frame(TuiState* s, long width, long height)
 	long box_w = inner_w + 4;
 
 	String sep = s.ascii ? " | " : " · ";
-	String dot = s.ascii ? "*" : "●";
-	uint dot_hex = s.paused ? INK_AMBER : INK_LIVE;
 	String load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100);
 	String up = uptime_str(s.snap.uptime);
 
 	DString frame = dstring::temp_with_capacity(16384);
 	frame.append_string("\x1b[?2026h\x1b[H");
 
-	// Header (strictly bounded to content_w; refresh interval lives in footer)
+	// Header (shared with compact mode; refresh interval lives in footer)
 	String meta = wide
 		? string::tformat("load %s%suptime %s%s%d CPUs", load, sep, up, sep, s.snap.cpus)
 		: string::tformat("load %s%sup %s", load, sep, up);
-	Line hdr = line_bounded(content_w);
-	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
-	hdr.acc(s, INK_CPU, true, "M4 Monitor");
-	if (s.paused) hdr.acc(s, INK_AMBER, true, " [PAUSED]");
-	long hgap = content_w - hdr.cols - utf8_cols(meta);
-	if (hgap > 1)
-	{
-		hdr.buf.append_char_repeat(' ', (sz)hgap);
-		hdr.cols += hgap;
-		hdr.dim(s, meta);
-	}
-	else if (content_w - hdr.cols > 4)
-	{
-		hdr.dim(s, string::tformat("%s%s", sep, meta));
-	}
+	Line hdr = build_header_line(s, content_w, meta);
 	frame.append_char_repeat(' ', (sz)side_pad);
 	frame.append_string(hdr.buf.str_view());
 	frame.append_string("\x1b[K\r\n");
@@ -1087,26 +1099,8 @@ fn String render_frame(TuiState* s, long width, long height)
 		}
 	}
 
-	// Footer (strictly bounded to content_w, matching compact mode)
-	String phint = s.paused ? "resume" : "pause";
-	String fright = s.paused ? "paused" : string::tformat("refresh %ds%stherm/power 6s", s.interval_s, sep);
-	Line ftr = line_bounded(content_w);
-	ftr.acc(s, INK_KEY, true, "q"); ftr.dim(s, string::tformat(" quit%s", sep));
-	ftr.acc(s, INK_KEY, true, "c"); ftr.dim(s, string::tformat(" compact%s", sep));
-	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
-	ftr.acc(s, INK_KEY, true, "+/-"); ftr.dim(s, " interval");
-	long fgap = content_w - ftr.cols - utf8_cols(fright);
-	if (fgap <= 1 && !s.paused)
-	{
-		fright = string::tformat("refresh %ds", s.interval_s);
-		fgap = content_w - ftr.cols - utf8_cols(fright);
-	}
-	if (fgap > 1)
-	{
-		ftr.buf.append_char_repeat(' ', (sz)fgap);
-		ftr.cols += fgap;
-		ftr.dim(s, fright);
-	}
+	// Footer (shared with compact mode)
+	Line ftr = build_footer_line(s, content_w, "compact");
 	frame.append_char_repeat(' ', (sz)side_pad);
 	frame.append_string(ftr.buf.str_view());
 	frame.append_string("\x1b[K");
@@ -1117,7 +1111,7 @@ fn String render_frame(TuiState* s, long width, long height)
 		frame.append_char_repeat(' ', (sz)side_pad);
 		Line dl = line_bounded(content_w);
 		dl.dim(s, string::tformat("diag mode %d: net %dms disk %dms therm %dms gpu %dms smart %dms classify x%d ip x%d wake %d skipped %d tick %d",
-			s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms,
+			(int)s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms,
 			s.classify_count, s.ip_count, s.wake_count, s.skipped, s.ticks));
 		frame.append_string(dl.buf.str_view());
 		frame.append_string("\x1b[K");
@@ -1151,10 +1145,9 @@ fn void refresh_tui_state(TuiState* s)
 	}
 }
 
-// Returns: 0 = noop, 1 = redraw, 2 = quit
-fn int handle_key_byte(TuiState* s, long key)
+fn KeyAction handle_key_byte(TuiState* s, long key)
 {
-	if (key == 'q' || key == 'Q' || key == 3) return 2;
+	if (key == 'q' || key == 'Q' || key == 3) return KeyAction.QUIT;
 	if (key == 'c' || key == 'C')
 	{
 		bool auto_now = s.view_w > 0 && auto_compact_needed(s.view_w, s.view_h, s.diag);
@@ -1172,25 +1165,25 @@ fn int handle_key_byte(TuiState* s, long key)
 			s.force_full = false;
 			s.compact = !auto_now;
 		}
-		return 1;
+		return KeyAction.REDRAW;
 	}
 	if (key == ' ' || key == 'p' || key == 'P')
 	{
 		s.paused = !s.paused;
 		if (!s.paused) s.last_refresh_ms = 0;
-		return 1;
+		return KeyAction.REDRAW;
 	}
 	if (key == '+' || key == '=')
 	{
-		if (s.interval_s < 10) { s.interval_s++; return 1; }
-		return 0;
+		if (s.interval_s < 10) { s.interval_s++; return KeyAction.REDRAW; }
+		return KeyAction.NOOP;
 	}
 	if (key == '-' || key == '_')
 	{
-		if (s.interval_s > 1) { s.interval_s--; return 1; }
-		return 0;
+		if (s.interval_s > 1) { s.interval_s--; return KeyAction.REDRAW; }
+		return KeyAction.NOOP;
 	}
-	return 0;
+	return KeyAction.NOOP;
 }
 
 fn bool env_present(String name)
@@ -1207,7 +1200,7 @@ fn bool env_equals(String name, String expected)
 	return v == expected;
 }
 
-fn int run_tui(int mode, bool diag, long interval_s, bool compact)
+fn int run_tui(SampleMode mode, bool diag, long interval_s, bool compact)
 {
 	if (!term_is_tty())
 	{
@@ -1275,9 +1268,9 @@ fn int run_tui(int mode, bool diag, long interval_s, bool compact)
 		if (key == -2) break;
 		if (key >= 0)
 		{
-			int act = handle_key_byte(&state, key);
-			if (act == 2) break;
-			if (act == 1) dirty = true;
+			KeyAction act = handle_key_byte(&state, key);
+			if (act == KeyAction.QUIT) break;
+			if (act == KeyAction.REDRAW) dirty = true;
 		}
 	}
 	return 0;

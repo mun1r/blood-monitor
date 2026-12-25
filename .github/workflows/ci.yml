@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-latest
+            archive: c3-linux-static.tar.gz
+            sha256: 97b06a58b980da272911ced271660174b61a712644fdf725f83e5d1d74c22a5b
+          - name: macOS arm64
+            os: macos-15
+            archive: c3-macos.zip
+            sha256: 6f2df1182c6c11ffc7f90218568b94cf872a53764e9232e3e464ebd72b91e202
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install c3c 0.8.7
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/c3lang/c3c/releases/download/v0.8.7/${{ matrix.archive }}"
+          mkdir -p "$RUNNER_TEMP/c3"
+          curl -fsSL "$URL" -o "$RUNNER_TEMP/${{ matrix.archive }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "${{ matrix.sha256 }}  $RUNNER_TEMP/${{ matrix.archive }}" | sha256sum -c -
+          else
+            echo "${{ matrix.sha256 }}  $RUNNER_TEMP/${{ matrix.archive }}" | shasum -a 256 -c -
+          fi
+          case "${{ matrix.archive }}" in
+            *.tar.gz) tar -xzf "$RUNNER_TEMP/${{ matrix.archive }}" -C "$RUNNER_TEMP/c3" ;;
+            *.zip)    unzip -q "$RUNNER_TEMP/${{ matrix.archive }}" -d "$RUNNER_TEMP/c3" ;;
+          esac
+          C3C_BIN="$(find "$RUNNER_TEMP/c3" -type f -name c3c | head -n 1)"
+          chmod +x "$C3C_BIN"
+          echo "M4_MONITOR_C3C=$C3C_BIN" >> "$GITHUB_ENV"
+
+      - name: Check FFI, run C & C3 tests, build, and install
+        shell: bash
+        run: |
+          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" ./install.sh
+
+      - name: Smoke test CLI
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/bin/m4-monitor" --version
+          "$RUNNER_TEMP/bin/m4-monitor" --json | python3 -m json.tool >/dev/null

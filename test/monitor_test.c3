@@ -44,22 +44,24 @@ fn void test_cli_and_keys() @test
 
 	TuiState s;
 	s.interval_s = 2;
-	assert(m4_monitor::handle_key_byte(&s, 'q') == 2);
-	assert(m4_monitor::handle_key_byte(&s, 3) == 2);
-	assert(m4_monitor::handle_key_byte(&s, ' ') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'q') == KeyAction.QUIT);
+	assert(m4_monitor::handle_key_byte(&s, 3) == KeyAction.QUIT);
+	assert(m4_monitor::handle_key_byte(&s, ' ') == KeyAction.REDRAW);
 	assert(s.paused == true);
-	assert(m4_monitor::handle_key_byte(&s, 'p') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'p') == KeyAction.REDRAW);
 	assert(s.paused == false);
-	assert(m4_monitor::arg_action("--compact") == 16);
-	assert(m4_monitor::arg_action("-c") == 16);
-	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(m4_monitor::arg_action("--compact") == CliAction.COMPACT);
+	assert(m4_monitor::arg_action("-c") == CliAction.COMPACT);
+	assert(m4_monitor::arg_action("--tui-no-net") == CliAction.TUI_NO_NET);
+	assert(m4_monitor::arg_action("--unknown-flag") == CliAction.UNKNOWN);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == KeyAction.REDRAW);
 	assert(s.compact == true);
-	assert(m4_monitor::handle_key_byte(&s, 'C') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'C') == KeyAction.REDRAW);
 	assert(s.compact == false);
-	assert(m4_monitor::handle_key_byte(&s, '-') == 1);
+	assert(m4_monitor::handle_key_byte(&s, '-') == KeyAction.REDRAW);
 	assert(s.interval_s == 1);
-	assert(m4_monitor::handle_key_byte(&s, '-') == 0);
-	assert(m4_monitor::handle_key_byte(&s, '+') == 1);
+	assert(m4_monitor::handle_key_byte(&s, '-') == KeyAction.NOOP);
+	assert(m4_monitor::handle_key_byte(&s, '+') == KeyAction.REDRAW);
 	assert(s.interval_s == 2);
 }
 
@@ -215,19 +217,19 @@ fn void test_layout_fit_and_toggle() @test
 	assert(f.contains("?"));
 
 	// 'c' under auto-compact toggles cleanly every press without sticking.
-	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == KeyAction.REDRAW);
 	assert(s.force_full == true);
 	assert(s.compact == false);
 	String full = m4_monitor::render_frame(&s, 80, 24);
 	assert(full.contains("Memory"));
-	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == KeyAction.REDRAW);
 	assert(s.force_full == false);
 	assert(s.compact == false);
 	// 3rd press goes straight back to full (no dead press).
-	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == KeyAction.REDRAW);
 	assert(s.force_full == true);
 	// Return to auto-compact, then resize larger -> restores full.
-	assert(m4_monitor::handle_key_byte(&s, 'c') == 1);
+	assert(m4_monitor::handle_key_byte(&s, 'c') == KeyAction.REDRAW);
 	assert(s.force_full == false && s.compact == false);
 	String wide_full = m4_monitor::render_frame(&s, 120, 31);
 	assert(wide_full.contains("compact"));
