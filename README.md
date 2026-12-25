@@ -4,37 +4,27 @@ A compact terminal system monitor for a Mac mini M4, written in Rust with a
 small trimmed C sampler behind FFI. One version, one panel, six metrics:
 
 ```text
-╭──────────────────────────────────────────────────────────────────────────╮
-│ ● M4 Monitor                                                          2s │
-│ PERFORMANCE ──────────────────────────────────────────────────────────── │
-│ CPU                                                                12.3% │
-│ ████████▉─────────────────────────────────────────────────────────────── │
-│                                                                          │
-│ GPU                                                                14.0% │
-│ ██████████▏───────────────────────────────────────────────────────────── │
-│                                                                          │
-│ RAM                                                   9.3 GiB / 16.0 GiB │
-│ █████████████████████████████████████████▉────────────────────────────── │
-│                                                                          │
-│ DISK ─────────────────────────────────────────────────────────────────── │
-│   ●   Read                                                     2.0 MiB/s │
-│   ●   Write                                                    1.0 MiB/s │
-│                                                                          │
-│ NETWORK ──────────────────────────────────────────────────────────────── │
-│   ● ↓ Download                                                 1.0 MiB/s │
-│   ● ↑ Upload                                                 128.0 KiB/s │
-│                                                                          │
-│ POWER ────────────────────────────────────────────────────────────────── │
-│   ●   System                                                      3.70 W │
-│ q quit · space pause · +/- interval                                      │
-│ q quit · space pause · +/- interval                                      │
-╰──────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────────╮
+│ ● M4 Monitor                                                                  2s │
+│ PERFORMANCE ────────────────────────── │ DISK ────────────────────────────────── │
+│                                        │   ●   Read                    2.0 MiB/s │
+│ CPU                              12.3% │   ●   Write                   1.0 MiB/s │
+│ ████▋───────────────────────────────── │ NETWORK ─────────────────────────────── │
+│ GPU                              14.0% │   ● ↓ Download                1.0 MiB/s │
+│ █████▍──────────────────────────────── │   ● ↑ Upload                128.0 KiB/s │
+│ RAM                 9.3 GiB / 16.0 GiB │ POWER ───────────────────────────────── │
+│ ██████████████████████▏─────────────── │       System                     3.70 W │
+│ q quit · space pause · +/- interval                                              │
+╰──────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-The layout is responsive: wide terminals (>= 110 columns) get two
-balanced columns (PERFORMANCE beside DISK / NETWORK / POWER), medium
-terminals stretch one capped column with the window, and narrow terminals
-stack compact rows without truncating values. Resizing re-layouts live.
+The layout is compact and responsive: wide terminals (>= 92 columns)
+get two columns in a panel capped at 84 wide and 12 rows tall
+(PERFORMANCE beside DISK / NETWORK / POWER), medium terminals
+(56-91 columns) stack one column capped at 72 wide with CPU / GPU / RAM
+as one-line label + bar + value rows, and narrow terminals keep that
+stack at terminal width without truncating values. There are no blank
+spacer rows; resizing re-layouts live.
 A dot beside each Disk/Network row shows current activity only
 (accent above zero, muted at zero, hollow when unavailable); it does
 not encode magnitude.

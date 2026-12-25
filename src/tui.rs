@@ -2,11 +2,14 @@
 //! Power. Nothing else. Tokyo Night colours, one identity colour per
 //! component; NO_COLOR or TERM=dumb switches to plain ASCII.
 //!
-//! Breakpoints (width, with height deciding breathing room):
-//! - wide (>= 110): two balanced columns, PERFORMANCE left, DISK / NETWORK /
-//!   POWER right, using the terminal width instead of a small centred box;
-//! - medium (72..=109): one column that stretches with the terminal;
-//! - narrow (< 72): stacked compact rows, still a fixed label/value grid.
+//! Compact at every size: no blank spacer rows, the panel is exactly as
+//! tall as its content and draw() centres it in a taller terminal.
+//! Breakpoints (width):
+//! - wide (>= 92): two columns in a panel capped at 84 wide, 12 rows tall,
+//!   PERFORMANCE left, DISK / NETWORK / POWER right;
+//! - medium (56..=91): one column capped at 72 wide, 16 rows tall, with
+//!   CPU / GPU / RAM as one-line label + bar + value rows;
+//! - narrow (< 56): the same one-column stack at terminal width.
 //!
 //! Every group has a muted header (PERFORMANCE, DISK, NETWORK, POWER) and the
 //! same vertical rhythm. Disk rows are Read/Write and network rows are
@@ -252,15 +255,8 @@ fn value_row(
     Line::new(segments)
 }
 
-fn join_sections(sections: Vec<Vec<Line>>, gap: usize) -> Vec<Line> {
-    let mut out = Vec::new();
-    for (index, section) in sections.into_iter().enumerate() {
-        if index > 0 {
-            out.extend((0..gap).map(|_| Line::default()));
-        }
-        out.extend(section);
-    }
-    out
+fn join_sections(sections: Vec<Vec<Line>>) -> Vec<Line> {
+    sections.into_iter().flatten().collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,17 +279,18 @@ pub fn render_lines(
 ) -> Vec<Line> {
     let width = (width as usize).max(20);
     let height = (height as usize).max(8);
-    let breakpoint = if width >= 110 {
+    let breakpoint = if width >= 92 {
         Breakpoint::Wide
-    } else if width >= 72 {
+    } else if width >= 56 {
         Breakpoint::Medium
     } else {
         Breakpoint::Narrow
     };
-    // The panel uses the terminal: a small margin, a generous cap.
+    // Compact caps: labels and values stay close instead of stretching
+    // across a wide terminal.
     let panel = match breakpoint {
-        Breakpoint::Wide => (width - 4).min(104),
-        Breakpoint::Medium => (width - 4).min(76),
+        Breakpoint::Wide => (width - 4).min(84),
+        Breakpoint::Medium => (width - 4).min(72),
         Breakpoint::Narrow => width - 2,
     }
     .max(20)
@@ -346,126 +343,130 @@ pub fn render_lines(
         seg(right, Role::Muted),
     ]);
 
-    let ram_value = if col_left >= 48 {
+    // Wide has room for the full "9.3 GiB / 16.0 GiB" on the RAM label
+    // row; the one-line compact rows keep the shortened form so the
+    // value never overflows its reserved width.
+    let ram_value = if breakpoint == Breakpoint::Wide {
         format_ram(snapshot)
     } else {
         format_ram(snapshot).replace(" GiB / ", "/")
     };
     let (down, up) = if ascii { ("v", "^") } else { ("↓", "↑") };
 
-    // Sections are built per spacing candidate; the first candidate whose
-    // panel fits the terminal height wins, so tall terminals breathe and
-    // short ones tighten instead of clipping.
-    let build = |spacious: bool, metric_gap: usize, group_gap: usize| -> Vec<Line> {
-        let metrics = vec![
-            metric_block(
-                "CPU",
-                snapshot.cpu_percent_x10.map(|v| v as f64 / 1000.0),
-                format_percent_x10(snapshot.cpu_percent_x10),
-                col_left,
-                ascii,
-                Role::Cpu,
-                spacious,
-            ),
-            metric_block(
-                "GPU",
-                snapshot.gpu_percent_x10.map(|v| v as f64 / 1000.0),
-                format_percent_x10(snapshot.gpu_percent_x10),
-                col_left,
-                ascii,
-                Role::Gpu,
-                spacious,
-            ),
-            metric_block(
-                "RAM",
-                snapshot.ram_fraction(),
-                ram_value.clone(),
-                col_left,
-                ascii,
-                Role::Ram,
-                spacious,
-            ),
-        ];
-        let mut system = vec![group_header("PERFORMANCE", col_left, ascii)];
-        system.extend(join_sections(
-            metrics,
-            if spacious { metric_gap } else { 0 },
-        ));
+    // Compact structure, no spacer rows. Wide: PERFORMANCE metrics keep
+    // label/value over a full-column bar, with one blank under the
+    // header so the RAM bar bottom-aligns with System; both columns are
+    // exactly 8 rows. Medium/narrow: metrics collapse to one line each
+    // and every group stacks, 12 content rows.
+    let spacious = breakpoint == Breakpoint::Wide;
+    let metrics = vec![
+        metric_block(
+            "CPU",
+            snapshot.cpu_percent_x10.map(|v| v as f64 / 1000.0),
+            format_percent_x10(snapshot.cpu_percent_x10),
+            col_left,
+            ascii,
+            Role::Cpu,
+            spacious,
+        ),
+        metric_block(
+            "GPU",
+            snapshot.gpu_percent_x10.map(|v| v as f64 / 1000.0),
+            format_percent_x10(snapshot.gpu_percent_x10),
+            col_left,
+            ascii,
+            Role::Gpu,
+            spacious,
+        ),
+        metric_block(
+            "RAM",
+            snapshot.ram_fraction(),
+            ram_value,
+            col_left,
+            ascii,
+            Role::Ram,
+            spacious,
+        ),
+    ];
+    let mut system = vec![group_header("PERFORMANCE", col_left, ascii)];
+    if spacious {
+        system.push(Line::default());
+    }
+    system.extend(join_sections(metrics));
 
-        let disk = vec![
-            group_header("DISK", col_right, ascii),
-            value_row(
-                "Read",
-                None,
-                format_rate(snapshot.disk_read_bps),
-                col_right,
-                Role::Io,
-                Some(snapshot.disk_read_bps.map(|v| v > 0)),
-                ascii,
-            ),
-            value_row(
-                "Write",
-                None,
-                format_rate(snapshot.disk_write_bps),
-                col_right,
-                Role::Io,
-                Some(snapshot.disk_write_bps.map(|v| v > 0)),
-                ascii,
-            ),
-        ];
-        let network = vec![
-            group_header("NETWORK", col_right, ascii),
-            value_row(
-                "Download",
-                Some(down),
-                format_rate(snapshot.network_down_bps),
-                col_right,
-                Role::Io,
-                Some(snapshot.network_down_bps.map(|v| v > 0)),
-                ascii,
-            ),
-            value_row(
-                "Upload",
-                Some(up),
-                format_rate(snapshot.network_up_bps),
-                col_right,
-                Role::Io,
-                Some(snapshot.network_up_bps.map(|v| v > 0)),
-                ascii,
-            ),
-        ];
-        let power = vec![
-            group_header("POWER", col_right, ascii),
-            value_row(
-                "System",
-                None,
-                format_power_mw(snapshot.power_mw),
-                col_right,
-                Role::Power,
-                None,
-                ascii,
-            ),
-        ];
+    let disk = vec![
+        group_header("DISK", col_right, ascii),
+        value_row(
+            "Read",
+            None,
+            format_rate(snapshot.disk_read_bps),
+            col_right,
+            Role::Io,
+            Some(snapshot.disk_read_bps.map(|v| v > 0)),
+            ascii,
+        ),
+        value_row(
+            "Write",
+            None,
+            format_rate(snapshot.disk_write_bps),
+            col_right,
+            Role::Io,
+            Some(snapshot.disk_write_bps.map(|v| v > 0)),
+            ascii,
+        ),
+    ];
+    let network = vec![
+        group_header("NETWORK", col_right, ascii),
+        value_row(
+            "Download",
+            Some(down),
+            format_rate(snapshot.network_down_bps),
+            col_right,
+            Role::Io,
+            Some(snapshot.network_down_bps.map(|v| v > 0)),
+            ascii,
+        ),
+        value_row(
+            "Upload",
+            Some(up),
+            format_rate(snapshot.network_up_bps),
+            col_right,
+            Role::Io,
+            Some(snapshot.network_up_bps.map(|v| v > 0)),
+            ascii,
+        ),
+    ];
+    let power = vec![
+        group_header("POWER", col_right, ascii),
+        value_row(
+            "System",
+            None,
+            format_power_mw(snapshot.power_mw),
+            col_right,
+            Role::Power,
+            None,
+            ascii,
+        ),
+    ];
 
-        if breakpoint == Breakpoint::Wide {
-            let left = system;
-            let right = join_sections(vec![disk, network, power], group_gap);
-            let rows = left.len().max(right.len());
-            let divider = format!(" {vert} ");
-            (0..rows)
-                .map(|row| {
-                    let mut segments =
-                        pad_line(left.get(row).cloned().unwrap_or_default(), col_left).segments;
-                    segments.push(seg(divider.clone(), Role::Border));
-                    segments.extend(
-                        pad_line(right.get(row).cloned().unwrap_or_default(), col_right).segments,
-                    );
-                    Line::new(segments)
-                })
-                .collect()
-        } else {
-            join_sections(vec![system, disk, network, power], group_gap)
-        }
+    let content = if breakpoint == Breakpoint::Wide {
+        let left = system;
+        let right = join_sections(vec![disk, network, power]);
+        let rows = left.len().max(right.len());
+        let divider = format!(" {vert} ");
+        (0..rows)
+            .map(|row| {
+                let mut segments =
+                    pad_line(left.get(row).cloned().unwrap_or_default(), col_left).segments;
+                segments.push(seg(divider.clone(), Role::Border));
+                segments.extend(
+                    pad_line(right.get(row).cloned().unwrap_or_default(), col_right).segments,
+                );
+                Line::new(segments)
+            })
+            .collect()
+    } else {
+        join_sections(vec![system, disk, network, power])
     };
 
     let sep = if ascii { " - " } else { " · " };
@@ -477,44 +478,13 @@ pub fn render_lines(
     };
     let footer = Line::new(vec![seg(footer_text, Role::Muted)]);
 
-    // Density is fixed, never stretched: at most one blank between
-    // metrics and at most two between groups, the same rhythm in both
-    // columns. Candidates only tighten when the height demands it.
-    // Wide with gap 1/1 makes both columns exactly 10 rows.
-    let spacious_allowed = breakpoint != Breakpoint::Narrow;
-    let candidates: &[(bool, usize, usize)] = if spacious_allowed {
-        &[
-            (true, 1, 1),
-            (true, 0, 1),
-            (true, 0, 0),
-            (false, 0, 1),
-            (false, 0, 0),
-        ]
-    } else {
-        &[(false, 0, 1), (false, 0, 0)]
-    };
-    let mut content = build(false, 0, 0);
-    for &(spacious, metric_gap, group_gap) in candidates {
-        let candidate = build(spacious, metric_gap, group_gap);
-        if candidate.len() + 4 <= height {
-            content = candidate;
-            break;
-        }
-        content = candidate;
-    }
-    // One blank under the header and above the footer when it fits.
-    // The panel is exactly as tall as its content; draw() centres it in
-    // a taller terminal instead of stretching void inside the border.
-    let breathing = content.len() + 6 <= height;
-
+    // The panel is exactly as tall as its content (wide 12 rows,
+    // medium/narrow 16); draw() centres it in a taller terminal and
+    // clips gracefully in a shorter one. Height only bounds that
+    // clipping, it never stretches the layout.
+    let _ = height;
     let mut lines = vec![border_line(tl, tr), frame(header)];
-    if breathing {
-        lines.push(frame(Line::default()));
-    }
     lines.extend(content.into_iter().map(frame));
-    if breathing {
-        lines.push(frame(Line::default()));
-    }
     lines.push(frame(footer));
     lines.push(border_line(bl, br));
     lines
@@ -814,27 +784,40 @@ mod tests {
     }
 
     #[test]
-    fn wide_two_columns_120x30() {
-        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 30, false));
-        // Wide panel is capped at 104 so labels and values stay close,
-        // while still using far more than the old 60-column box.
-        assert_eq!(lines[0].chars().count(), 104);
-        assert!(lines.len() <= 30);
+    fn wide_compact_119x30() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 119, 30, false));
+        // Compact wide panel: capped at 84 wide, exactly 12 rows tall.
+        assert_eq!(lines[0].chars().count(), 84);
+        assert_eq!(lines.len(), 12);
         for line in &lines {
-            assert_eq!(line.chars().count(), 104, "ragged row: {line:?}");
+            assert_eq!(line.chars().count(), 84, "ragged row: {line:?}");
+            // No blank spacer rows anywhere in the panel.
+            assert!(
+                !line.trim_matches(|c| c == '│' || c == ' ').is_empty(),
+                "blank row: {line:?}"
+            );
         }
         let all = lines.join("\n");
         assert_group_labels(&all);
-        // SYSTEM and DISK headers share a row: two balanced columns.
+        // PERFORMANCE and DISK headers share a row: two columns.
         let header_row = lines.iter().find(|l| l.contains("PERFORMANCE")).unwrap();
         assert!(header_row.contains("DISK"), "{header_row:?}");
         assert!(header_row.contains('│'));
-        // CPU value and Disk Read share a row, each on its column's
+        // The one alignment blank sits in the left column under the
+        // PERFORMANCE header, beside Disk Read, so the RAM bar row
+        // bottom-aligns with System.
+        let read_row = lines.iter().find(|l| l.contains("Read")).unwrap();
+        let left_of_read = read_row.split('│').nth(1).unwrap();
+        assert!(left_of_read.trim().is_empty(), "{read_row:?}");
+        assert!(read_row.ends_with("2.0 MiB/s │"), "{read_row:?}");
+        let system_row = lines.iter().position(|l| l.contains("System")).unwrap();
+        assert_eq!(system_row, lines.len() - 3);
+        // CPU value and Disk Write share a row, each on its column's
         // right edge; Download/Upload carry their arrows.
         let cpu_row = lines.iter().find(|l| l.contains("CPU")).unwrap();
         assert!(cpu_row.contains("12.3%"), "{cpu_row:?}");
-        assert!(cpu_row.contains("Read"), "{cpu_row:?}");
-        assert!(cpu_row.ends_with("2.0 MiB/s │"), "{cpu_row:?}");
+        assert!(cpu_row.contains("Write"), "{cpu_row:?}");
+        assert!(cpu_row.ends_with("1.0 MiB/s │"), "{cpu_row:?}");
         assert!(all.contains("↓ Download"));
         assert!(all.contains("↑ Upload"));
         assert!(all.contains("128.0 KiB/s │"));
@@ -852,29 +835,39 @@ mod tests {
     }
 
     #[test]
-    fn medium_one_column_90x24() {
-        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 90, 24, false));
-        assert_eq!(lines[0].chars().count(), 76);
-        assert!(lines.len() <= 24, "{} lines", lines.len());
+    fn medium_compact_one_column_80x30() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 80, 30, false));
+        // Compact medium panel: capped at 72 wide, exactly 16 rows tall.
+        assert_eq!(lines[0].chars().count(), 72);
+        assert_eq!(lines.len(), 16);
+        for line in &lines {
+            assert_eq!(line.chars().count(), 72, "ragged row: {line:?}");
+            assert!(
+                !line.trim_matches(|c| c == '│' || c == ' ').is_empty(),
+                "blank row: {line:?}"
+            );
+        }
         let all = lines.join("\n");
         assert_group_labels(&all);
         // One column: no divider, only the two border strokes per row.
         for line in &lines[1..lines.len() - 1] {
             assert_eq!(line.matches('│').count(), 2, "{line:?}");
         }
-        // Spacious: label/value line, then a bar spanning the column.
+        // Compact: CPU label, bar, and value share one line.
         let cpu = lines.iter().position(|l| l.contains("CPU")).unwrap();
-        assert!(lines[cpu].contains("12.3% │"));
-        let bar_row = &lines[cpu + 1];
-        assert!(bar_row.contains('─'));
+        assert!(lines[cpu].contains("12.3% │"), "{:?}", lines[cpu]);
+        assert!(lines[cpu].contains('─'), "{:?}", lines[cpu]);
         // Fill is background spaces, not segmented block glyphs.
-        let bar_line = &render_lines(&sample_snapshot(), 2, false, 90, 24, false)[cpu + 1];
-        assert!(bar_line
+        let cpu_line = &render_lines(&sample_snapshot(), 2, false, 80, 30, false)[cpu];
+        assert!(cpu_line
             .segments
             .iter()
             .any(|s| s.background && s.role == Role::Cpu));
-        assert!(!bar_row.contains('█'));
-        assert_eq!(bar_row.chars().count(), 76);
+        assert!(!lines[cpu].contains('█'));
+        // All six metrics present, RAM in shortened form.
+        for value in ["14.0% │", "9.3/16.0 GiB │", "3.70 W │"] {
+            assert!(all.contains(value), "missing {value}");
+        }
         assert!(all.contains("↓ Download") && all.contains("1.0 MiB/s │"));
     }
 
@@ -894,6 +887,11 @@ mod tests {
                 "{width}x{height}: {} lines",
                 lines.len()
             );
+            if width == 40 {
+                // Narrow compact panel fills 40x16 exactly.
+                assert_eq!(lines.len(), 16);
+                assert_eq!(lines[0].chars().count(), 38);
+            }
             for line in &lines {
                 assert!(
                     line.chars().count() <= width as usize,
@@ -993,9 +991,9 @@ mod tests {
 
     #[test]
     fn tall_terminal_panel_fits_content() {
-        // 119x30 (Khan's screenshot) and taller: the panel stays
-        // content-height and is centred by draw(), with no void rows
-        // inside the border and gaps of at most one blank in wide.
+        // 119x30 (Khan's screenshot) and taller: the compact panel stays
+        // 84x12 and is centred by draw(), with no blank rows inside the
+        // border however tall the terminal gets.
         for height in [30u16, 40] {
             let lines = plain(&render_lines(
                 &sample_snapshot(),
@@ -1005,18 +1003,19 @@ mod tests {
                 height,
                 false,
             ));
-            assert_eq!(lines.len(), 16, "height {height}");
-            let blank = |l: &String| l.trim_matches(|c| c == '│' || c == ' ').is_empty();
-            let mut run = 0;
+            assert_eq!(lines.len(), 12, "height {height}");
+            assert_eq!(lines[0].chars().count(), 84);
             for line in &lines {
-                run = if blank(line) { run + 1 } else { 0 };
-                assert!(run <= 1, "void of {run} blanks at height {height}");
+                assert!(
+                    !line.trim_matches(|c| c == '│' || c == ' ').is_empty(),
+                    "blank row at height {height}: {line:?}"
+                );
             }
             let footer = lines.iter().position(|l| l.contains("q quit")).unwrap();
             assert_eq!(footer, lines.len() - 2);
         }
         let short = plain(&render_lines(&sample_snapshot(), 2, false, 120, 14, false));
-        assert!(short.len() <= 14);
+        assert_eq!(short.len(), 12);
     }
 
     #[test]
