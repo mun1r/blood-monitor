@@ -980,7 +980,7 @@ int64_t probe_thermal_refresh(void) {
     return ok ? 1 : 0;
 #else
     diag_therm_ms = 0;
-    return 0; /* Linux: suhu/power unavailable jujur */
+    return 0; /* Linux: thermal/power unavailable */
 #endif
 }
 /* One-shot CLI: prime CLPC baseline, wait, then force a sample

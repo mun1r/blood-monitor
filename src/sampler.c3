@@ -373,7 +373,7 @@ fn String format_bytes(long n)
 fn String format_rate(long bps)
 {
 	if (bps < 0) return "--";
-	if (bps < 10240) return string::tformat("%d B/s", bps);
+	if (bps < 1024) return string::tformat("%d B/s", bps);
 	return string::tformat("%s/s", format_bytes(bps));
 }
 

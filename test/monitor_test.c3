@@ -8,6 +8,7 @@ fn void test_formatters() @test
 	assert(m4_monitor::format_bytes(1536) == "1.5 KiB");
 	assert(m4_monitor::format_bytes(1099511627776) == "1.0 TiB");
 	assert(m4_monitor::format_rate(542) == "542 B/s");
+	assert(m4_monitor::format_rate(1536) == "1.5 KiB/s");
 	assert(m4_monitor::format_rate(10240) == "10.0 KiB/s");
 	assert(m4_monitor::format_percent_x10(-1) == "--");
 	assert(m4_monitor::format_percent_x10(123) == "12.3%");

@@ -2,7 +2,14 @@ m4-monitor
 Copyright (c) 2026 mun1r
 Licensed under the MIT License; see LICENSE.
 
-The C sampler in csource/sampler.c is shared with blood-monitor (same author)
-and reuses metric definitions verified for MiniMonitor on a Mac mini M4.
-No external third-party runtime dependencies are required; the CLI and ANSI TUI
-are implemented directly in C3 using the C3 standard library and POSIX termios.
+The C sampler modules in csource/sampler_*.c reuse metric definitions
+verified for MiniMonitor on a Mac mini M4 (same author).
+
+Third-party attributions:
+- AppleCLPC aggregate energy report IDs in csource/sampler_thermal.c are
+  protocol facts from macmon (Copyright (c) 2024 vladkens, MIT License,
+  https://github.com/vladkens/macmon).
+
+No external third-party runtime dependencies are required; the CLI and ANSI
+TUI are implemented directly in C3 using the C3 standard library and POSIX
+termios.

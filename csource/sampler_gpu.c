@@ -135,7 +135,7 @@ int64_t probe_gpu_refresh(void) {
     return ok ? 1 : 0;
 #else
     diag_gpu_ms = 0;
-    return 0; /* Linux: GPU% unavailable jujur */
+    return 0; /* Linux: GPU% unavailable */
 #endif
 }
 int64_t probe_gpu_percent_x10(void) { return gpu_percent_x10; }

@@ -75,6 +75,7 @@ fn int main(String[] args)
 	SampleMode mode = SampleMode.FULL;
 	bool diag = false;
 	bool compact = false;
+	bool interval_set = false;
 	bool snapshot = false;
 	bool json = false;
 	long interval_s = 2;
@@ -92,6 +93,7 @@ fn int main(String[] args)
 				return 2;
 			}
 			interval_s = parsed;
+			interval_set = true;
 			continue;
 		}
 		switch (arg_action(arg))
@@ -122,6 +124,7 @@ fn int main(String[] args)
 					return 2;
 				}
 				interval_s = parsed;
+				interval_set = true;
 			case UNKNOWN:
 				io::eprintfn("m4-monitor: opsi tidak dikenal: %s", arg);
 				io::eprint(help_text());
@@ -137,10 +140,16 @@ fn int main(String[] args)
 
 	if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact);
 
+	if (compact || diag || interval_set)
+	{
+		io::eprintn("m4-monitor: --compact, --diag, dan --interval hanya berlaku untuk mode TUI");
+		return 2;
+	}
+
 	// One-shot rates need a 1 s interval: prime counters, sleep, sample.
-	(void)sample_live(SampleMode.FULL, true);
+	(void)sample_live(mode, true);
 	probe_wait_ms(1000);
-	Snapshot snap = sample_live(SampleMode.FULL, true);
+	Snapshot snap = sample_live(mode, true);
 	if (json)
 	{
 		io::print(snapshot_json(&snap));

@@ -685,7 +685,7 @@ int64_t probe_smart_refresh(void) {
     return ok ? 1 : 0;
 #else
     diag_smart_ms = 0;
-    return 0; /* Linux: SMART unavailable jujur */
+    return 0; /* Linux: SMART unavailable */
 #endif
 }
 int64_t probe_smart_status_ok(void) { return smart_status_ok; }
