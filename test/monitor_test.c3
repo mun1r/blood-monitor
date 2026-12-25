@@ -106,7 +106,7 @@ fn void test_render_frame_smoke() @test
 	assert(f.contains("Total "));
 	assert(f.contains("I/O  read "));
 	assert(f.contains("Storage "));
-	assert(f.contains("life "));
+	assert(f.contains("Life "));
 	assert(f.contains("wear ") == false);
 	assert(f.contains("P-Core  "));
 	assert(f.contains("SoC Die "));
@@ -138,9 +138,11 @@ fn void test_render_frame_smoke() @test
 	assert(cf.contains("Net   "));
 	assert(cf.contains("Total "));
 	assert(cf.contains("Therm "));
+	assert(cf.contains("· GPU "));
 	assert(cf.contains("Power "));
 	assert(cf.contains("SMART "));
-	assert(cf.contains("life "));
+	assert(cf.contains("· Life "));
+	assert(cf.contains("· W "));
 	assert(cf.contains("wear ") == false);
 	assert(cf.contains("full"));
 

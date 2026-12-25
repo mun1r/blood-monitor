@@ -516,26 +516,31 @@ fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 {
 	Panel p = panel_new("Disk", "", INK_DISK);
 
+	// 1. I/O throughput
 	Line l1 = line_bounded(inner_w);
 	l1.dim(s, "I/O  read "); l1.pri(s, pad_left(format_rate(s.snap.disk_read), 11));
 	l1.dim(s, "  write "); l1.pri(s, pad_left(format_rate(s.snap.disk_write), 11));
 	p.add(l1);
 
+	// 2. Storage capacity
 	long rpm = permille_of(s.snap.root_used, s.snap.root_total);
 	String rval = string::tformat("%s / %s", format_bytes(s.snap.root_used), format_bytes(s.snap.root_total));
 	p.add(bar_line(s, "Storage ", rpm, storage_hex(rpm), rval, inner_w > 30 ? inner_w - 30 : 8));
 
 	Line l3 = line_bounded(inner_w);
-	l3.dim(s, "session "); l3.val(s, string::tformat("%s / %s", format_bytes(s.snap.disk_sess_read), format_bytes(s.snap.disk_sess_write)));
-	l3.dim(s, "  avail "); l3.val(s, format_bytes(s.snap.root_avail));
+	l3.dim(s, "avail "); l3.val(s, format_bytes(s.snap.root_avail));
+	l3.dim(s, "  session "); l3.val(s, string::tformat("%s / %s", format_bytes(s.snap.disk_sess_read), format_bytes(s.snap.disk_sess_write)));
 	p.add(l3);
 
+	// 3. Health (SMART, Life, errors)
 	Line l4 = line_bounded(inner_w);
 	String st = s.snap.smart_status_ok < 0 ? "--" : (s.snap.smart_status_ok == 1 ? "OK" : "WARNING");
 	uint sh = s.snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
 	String life = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
+	String errors = s.snap.smart_media_errors < 0 ? "--" : string::tformat("%d", s.snap.smart_media_errors);
 	l4.dim(s, "SMART "); l4.acc(s, sh, s.snap.smart_status_ok == 0, st);
-	l4.dim(s, "  life "); l4.val(s, life);
+	l4.dim(s, "  Life "); l4.val(s, life);
+	l4.dim(s, "  errors "); l4.val(s, errors);
 	if (s.snap.smart_model_len > 0) l4.dim(s, string::tformat("  %s", s.snap.smart_model()));
 	p.add(l4);
 
@@ -547,9 +552,9 @@ fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 		String sp = s.snap.smart_spare < 0 ? "--" : string::tformat("%d%%", s.snap.smart_spare);
 		String th = s.snap.smart_spare_threshold < 0 ? "--" : string::tformat("%d%%", s.snap.smart_spare_threshold);
 		l5.val(s, string::tformat("%s (thr %s)", sp, th));
-		l5.dim(s, "  errors "); l5.val(s, s.snap.smart_media_errors < 0 ? "--" : string::tformat("%d", s.snap.smart_media_errors));
 		p.add(l5);
 
+		// 4. Lifetime statistics (written/read, temperature)
 		Line l6 = line_bounded(inner_w);
 		l6.dim(s, "written "); l6.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
 		l6.dim(s, "  read "); l6.val(s, format_tb_x100(s.snap.smart_read_tb_x100));
@@ -787,7 +792,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	r_mem.pri(s, string::tformat(" %s / %s", format_bytes(s.snap.mem_used), format_bytes(s.snap.total_memory)));
 	if (inner_w >= 66 && (s.snap.mem_app >= 0 || s.snap.mem_wired >= 0))
 	{
-		r_mem.dim(s, "  app "); r_mem.val(s, format_bytes(s.snap.mem_app));
+		r_mem.dim(s, string::tformat("%sapp ", sep)); r_mem.val(s, format_bytes(s.snap.mem_app));
 		r_mem.dim(s, " wired "); r_mem.val(s, format_bytes(s.snap.mem_wired));
 	}
 	card.add(r_mem);
@@ -823,14 +828,14 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_net);
 
-	// 6. Thermal + Fan (compact abbreviations kept for compact mode)
+	// 6. Thermal + Fan (consistent separators and explicit GPU label)
 	Line r_thm = line_bounded(inner_w);
 	r_thm.acc(s, INK_THERM, true, "Therm ");
 	r_thm.dim(s, "P "); r_thm.acc(s, s.snap.temp_p >= 700 ? temp_hex(s.snap.temp_p) : INK_TEXT, s.snap.temp_p >= 700, compact_temp(s.snap.temp_p, s.ascii));
-	r_thm.dim(s, " E "); r_thm.acc(s, s.snap.temp_e >= 700 ? temp_hex(s.snap.temp_e) : INK_TEXT, s.snap.temp_e >= 700, compact_temp(s.snap.temp_e, s.ascii));
-	r_thm.dim(s, " G "); r_thm.acc(s, s.snap.temp_gpu >= 700 ? temp_hex(s.snap.temp_gpu) : INK_TEXT, s.snap.temp_gpu >= 700, compact_temp(s.snap.temp_gpu, s.ascii));
-	r_thm.dim(s, " SoC "); r_thm.acc(s, s.snap.temp_soc >= 700 ? temp_hex(s.snap.temp_soc) : INK_TEXT, s.snap.temp_soc >= 700, compact_temp(s.snap.temp_soc, s.ascii));
-	if (inner_w >= 54)
+	r_thm.dim(s, string::tformat("%sE ", sep)); r_thm.acc(s, s.snap.temp_e >= 700 ? temp_hex(s.snap.temp_e) : INK_TEXT, s.snap.temp_e >= 700, compact_temp(s.snap.temp_e, s.ascii));
+	r_thm.dim(s, string::tformat("%sGPU ", sep)); r_thm.acc(s, s.snap.temp_gpu >= 700 ? temp_hex(s.snap.temp_gpu) : INK_TEXT, s.snap.temp_gpu >= 700, compact_temp(s.snap.temp_gpu, s.ascii));
+	r_thm.dim(s, string::tformat("%sSoC ", sep)); r_thm.acc(s, s.snap.temp_soc >= 700 ? temp_hex(s.snap.temp_soc) : INK_TEXT, s.snap.temp_soc >= 700, compact_temp(s.snap.temp_soc, s.ascii));
+	if (inner_w >= 58)
 	{
 		r_thm.dim(s, string::tformat("%sFan ", sep));
 		r_thm.val(s, s.snap.fan_rpm < 0 ? "--" : string::tformat("%d RPM", s.snap.fan_rpm));
@@ -850,15 +855,15 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_pwr);
 
-	// 8. SMART (unambiguous "life" instead of "wear")
+	// 8. SMART (explicit Life and W for written TBW)
 	Line r_smt = line_bounded(inner_w);
 	String st = s.snap.smart_status_ok < 0 ? "--" : (s.snap.smart_status_ok == 1 ? "OK" : "WARNING");
 	uint sh = s.snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
 	String life = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
 	r_smt.acc(s, INK_DISK, true, "SMART ");
 	r_smt.acc(s, sh, s.snap.smart_status_ok == 0, st);
-	r_smt.dim(s, string::tformat("%slife ", sep)); r_smt.val(s, life);
-	r_smt.dim(s, sep); r_smt.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
+	r_smt.dim(s, string::tformat("%sLife ", sep)); r_smt.val(s, life);
+	r_smt.dim(s, string::tformat("%sW ", sep)); r_smt.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
 	r_smt.dim(s, sep); r_smt.val(s, format_temp_x10(s.snap.smart_temp_c_x10, s.ascii));
 	card.add(r_smt);
 
