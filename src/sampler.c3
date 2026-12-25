@@ -15,7 +15,7 @@ extern fn long probe_cpu_p_count();
 extern fn long probe_cpu_e_count();
 extern fn long probe_cpu_p_avg_x10();
 extern fn long probe_cpu_e_avg_x10();
-extern fn long probe_copy_cpu_cores(long* out_x10, usz x10_len, char* out_kind, usz kind_len);
+extern fn long probe_copy_cpu_cores(long* out_x10, usz x10_len, char* out_kind, usz kind_len, long* out_slot, usz slot_len);
 extern fn long probe_memory_refresh();
 extern fn long probe_memory_used_bytes();
 extern fn long probe_memory_app_bytes();
@@ -69,6 +69,7 @@ extern fn long probe_soc_dram_mw();
 extern fn long probe_soc_dcs_mw();
 extern fn long probe_soc_package_mw();
 extern fn long probe_diag_therm_ms();
+extern fn long probe_diag_therm_seq();
 extern fn long probe_gpu_refresh();
 extern fn long probe_gpu_percent_x10();
 extern fn long probe_gpu_renderer_x10();
@@ -114,6 +115,7 @@ struct Snapshot
 	usz core_count;
 	long[MAX_CORES] core_pcts;
 	char[MAX_CORES] core_kinds;
+	long[MAX_CORES] core_slots;
 	long mem_used;
 	long mem_app;
 	long mem_wired;
@@ -188,7 +190,7 @@ fn Snapshot snapshot_empty()
 	Snapshot s;
 	s.load_1m_x100 = -1; s.load_5m_x100 = -1; s.load_15m_x100 = -1;
 	s.cpu_x10 = -1; s.cpu_p_x10 = -1; s.cpu_e_x10 = -1;
-	for (usz i = 0; i < MAX_CORES; i++) { s.core_pcts[i] = -1; s.core_kinds[i] = CORE_UNKNOWN; }
+	for (usz i = 0; i < MAX_CORES; i++) { s.core_pcts[i] = -1; s.core_kinds[i] = CORE_UNKNOWN; s.core_slots[i] = (long)i; }
 	s.mem_used = -1; s.mem_app = -1; s.mem_wired = -1; s.mem_compressed = -1; s.mem_cache = -1; s.mem_free = -1;
 	s.net_down = -1; s.net_up = -1; s.net_sess_down = -1; s.net_sess_up = -1;
 	s.eth_down = -1; s.eth_up = -1; s.eth_sess_down = -1; s.eth_sess_up = -1;
@@ -240,7 +242,7 @@ fn Snapshot sample_live(int mode, bool force_thermal)
 	long cpu_x10 = probe_cpu_percent_x10();
 
 	Snapshot s = snapshot_empty();
-	long n_cores = probe_copy_cpu_cores(&s.core_pcts[0], MAX_CORES, &s.core_kinds[0], MAX_CORES);
+	long n_cores = probe_copy_cpu_cores(&s.core_pcts[0], MAX_CORES, &s.core_kinds[0], MAX_CORES, &s.core_slots[0], MAX_CORES);
 	s.core_count = n_cores > 0 ? (n_cores > (long)MAX_CORES ? MAX_CORES : (usz)n_cores) : 0;
 
 	probe_memory_refresh();
@@ -344,7 +346,9 @@ fn String format_bytes(long n)
 	if (kib < 1024.0) return format_one_dec(kib, "KiB");
 	double mib = kib / 1024.0;
 	if (mib < 1024.0) return format_one_dec(mib, "MiB");
-	return format_one_dec(mib / 1024.0, "GiB");
+	double gib = mib / 1024.0;
+	if (gib < 1024.0) return format_one_dec(gib, "GiB");
+	return format_one_dec(gib / 1024.0, "TiB");
 }
 
 fn String format_rate(long bps)
@@ -521,7 +525,7 @@ fn String snapshot_text(Snapshot* s)
 		out.append_string("cpu_cores:");
 		for (usz i = 0; i < s.core_count; i++)
 		{
-			out.appendf(" %s%d %s", core_kind_tag(s.core_kinds[i]), i, format_percent_x10(s.core_pcts[i]));
+			out.appendf(" %s%d %s", core_kind_tag(s.core_kinds[i]), s.core_slots[i], format_percent_x10(s.core_pcts[i]));
 		}
 		out.append_char('\n');
 	}
@@ -606,19 +610,19 @@ fn String snapshot_text(Snapshot* s)
 fn String snapshot_json(Snapshot* s)
 {
 	DString out = dstring::temp_with_capacity(2048);
-	out.appendf("{\"logical_cpus\":%d,\"uptime_seconds\":%d,\"load_average\":[%s,%s,%s],\"cpu_percent\":%s,\"cpu_p_percent\":%s,\"cpu_e_percent\":%s,\"cpu_cores\":[",
-		s.cpus, s.uptime,
+	out.appendf("{\"logical_cpus\":%s,\"uptime_seconds\":%s,\"load_average\":[%s,%s,%s],\"cpu_percent\":%s,\"cpu_p_percent\":%s,\"cpu_e_percent\":%s,\"cpu_cores\":[",
+		json_i64(s.cpus), json_i64(s.uptime),
 		json_x100(s.load_1m_x100), json_x100(s.load_5m_x100), json_x100(s.load_15m_x100),
 		json_x10(s.cpu_x10), json_x10(s.cpu_p_x10), json_x10(s.cpu_e_x10));
 	for (usz i = 0; i < s.core_count; i++)
 	{
 		if (i > 0) out.append_char(',');
 		String ks = s.core_kinds[i] == CORE_P ? "\"P\"" : (s.core_kinds[i] == CORE_E ? "\"E\"" : "null");
-		out.appendf("{\"id\":%d,\"kind\":%s,\"percent\":%s}", i, ks, json_x10(s.core_pcts[i]));
+		out.appendf("{\"id\":%d,\"kind\":%s,\"percent\":%s}", s.core_slots[i], ks, json_x10(s.core_pcts[i]));
 	}
-	out.appendf("],\"gpu_percent\":%s,\"gpu_renderer_percent\":%s,\"gpu_tiler_percent\":%s,\"gpu_memory_in_use_bytes\":%s,\"memory_total_bytes\":%d,\"memory_used_bytes\":%s,\"memory_app_bytes\":%s,\"memory_wired_bytes\":%s,\"memory_compressed_bytes\":%s,\"memory_cache_bytes\":%s,\"memory_free_bytes\":%s,\"network_down_bps\":%s,\"network_up_bps\":%s,\"network_session_down_bytes\":%s,\"network_session_up_bytes\":%s,\"ethernet\":{\"interface\":",
+	out.appendf("],\"gpu_percent\":%s,\"gpu_renderer_percent\":%s,\"gpu_tiler_percent\":%s,\"gpu_memory_in_use_bytes\":%s,\"memory_total_bytes\":%s,\"memory_used_bytes\":%s,\"memory_app_bytes\":%s,\"memory_wired_bytes\":%s,\"memory_compressed_bytes\":%s,\"memory_cache_bytes\":%s,\"memory_free_bytes\":%s,\"network_down_bps\":%s,\"network_up_bps\":%s,\"network_session_down_bytes\":%s,\"network_session_up_bytes\":%s,\"ethernet\":{\"interface\":",
 		json_x10(s.gpu_x10), json_x10(s.gpu_renderer_x10), json_x10(s.gpu_tiler_x10),
-		json_i64(s.gpu_mem_in_use), s.total_memory,
+		json_i64(s.gpu_mem_in_use), json_i64(s.total_memory),
 		json_i64(s.mem_used), json_i64(s.mem_app), json_i64(s.mem_wired),
 		json_i64(s.mem_compressed), json_i64(s.mem_cache), json_i64(s.mem_free),
 		json_i64(s.net_down), json_i64(s.net_up), json_i64(s.net_sess_down), json_i64(s.net_sess_up));
