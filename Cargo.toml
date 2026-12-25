@@ -5,6 +5,9 @@ edition = "2021"
 rust-version = "1.85"
 license = "MIT"
 description = "Compact CPU, GPU, RAM, disk I/O, network, and power monitor for a Mac mini M4"
+repository = "https://github.com/mun1r/m4-monitor"
+keywords = ["macos", "apple-silicon", "system-monitor", "tui"]
+categories = ["command-line-utilities", "os::macos-apis"]
 publish = false
 
 [[bin]]

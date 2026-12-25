@@ -34,10 +34,6 @@ machine, and an ANE wattage substitute would not be the same metric.
 No per-core, temperature, fan, SMART, session totals, IP addresses, load
 average, or SoC breakdown either.
 
-> This repository is still named `blood-monitor` from the previous Blood
-> implementation; renaming it is a separate step. The binary is
-> `m4-monitor`.
-
 ## Accuracy
 
 Metric definitions are preserved from the previous sampler, which was
@@ -94,7 +90,14 @@ cargo install --path . --locked
 m4-monitor
 ```
 
-That installs to `~/.cargo/bin/m4-monitor`. To build without installing:
+That installs to `~/.cargo/bin/m4-monitor` (make sure `~/.cargo/bin` is
+on your `PATH`). To install into `~/.local/bin` instead:
+
+```sh
+cargo install --path . --locked --root ~/.local
+```
+
+To build without installing:
 
 ```sh
 cargo build --release --locked
@@ -112,7 +115,8 @@ m4-monitor --version
 
 Keys: `q`/`Q`/`Ctrl-C` quit, `Space`/`p` pause/resume, `+`/`-` change
 the interval live. `NO_COLOR` or `TERM=dumb` gives plain ASCII without
-colour. Narrow terminals stack the disk/network pairs.
+colour. Medium and narrow terminals use the one-column stack described
+above.
 
 ## Limits
 
