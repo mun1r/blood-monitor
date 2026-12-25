@@ -103,6 +103,13 @@ fn void test_render_frame_smoke() @test
 	String f = m4_monitor::render_frame(&s, 120, 30);
 	assert(f.contains("M4 Monitor"));
 	assert(f.contains("load 1.86 1.68 1.66"));
+	assert(f.contains("Total "));
+	assert(f.contains("I/O  read "));
+	assert(f.contains("Storage "));
+	assert(f.contains("life "));
+	assert(f.contains("wear ") == false);
+	assert(f.contains("P-Core  "));
+	assert(f.contains("SoC Die "));
 	assert(f.contains("scale 0–100 °C"));
 	assert(f.contains("bars: share of SoC"));
 	assert(f.contains("compact"));
@@ -127,16 +134,25 @@ fn void test_render_frame_smoke() @test
 	assert(cf.contains("CPU   "));
 	assert(cf.contains("GPU   "));
 	assert(cf.contains("Mem   "));
-	assert(cf.contains("Disk  "));
+	assert(cf.contains("Store "));
 	assert(cf.contains("Net   "));
+	assert(cf.contains("Total "));
 	assert(cf.contains("Therm "));
 	assert(cf.contains("Power "));
 	assert(cf.contains("SMART "));
+	assert(cf.contains("life "));
+	assert(cf.contains("wear ") == false);
 	assert(cf.contains("full"));
 
-	// Auto-compact when terminal height < 24 even if s.compact == false
+	// Auto-compact when terminal height < 24 or width < 56 (36x12 & 48x14 split panes)
 	s.compact = false;
 	String af = m4_monitor::render_frame(&s, 120, 16);
 	assert(af.contains("Therm "));
 	assert(af.contains("full"));
+	String narrow36 = m4_monitor::render_frame(&s, 36, 12);
+	assert(narrow36.contains("M4 Monitor"));
+	assert(narrow36.contains("Store "));
+	String narrow48 = m4_monitor::render_frame(&s, 48, 14);
+	assert(narrow48.contains("M4 Monitor"));
+	assert(narrow48.contains("SMART "));
 }

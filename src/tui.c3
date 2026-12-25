@@ -13,12 +13,12 @@ extern fn long term_interrupted();
 extern fn long term_poll_key(long timeout_ms);
 extern fn void term_write_all(char* data, long len);
 
-// ---- Tokyo Night palette (matching blood-monitor A1-A5) ----
-const uint INK_BORDER = 0x565f82;
+// ---- Tokyo Night palette (high-legibility secondary text) ----
+const uint INK_BORDER = 0x5c668a;
 const uint INK_TRACK  = 0x4c536e;
-const uint INK_KEY    = 0xc0caf5;
-const uint INK_TEXT   = 0xc0caf5;
-const uint INK_MUTED  = 0x7e88ad;
+const uint INK_KEY    = 0xd5dcf5;
+const uint INK_TEXT   = 0xd5dcf5;
+const uint INK_MUTED  = 0x9aa5ce;
 const uint INK_LIVE   = 0x9ece6a;
 const uint INK_CPU    = 0x7aa2f7;
 const uint INK_ECORE  = 0x7dcfff;
@@ -67,6 +67,23 @@ fn long utf8_cols(String s)
 		if ((c & 0xC0) != 0x80) n++;
 	}
 	return n;
+}
+
+fn String utf8_take_cols(String s, long max_cols)
+{
+	if (max_cols <= 0) return "";
+	long cols = 0;
+	usz i = 0;
+	while (i < s.len)
+	{
+		if ((s[i] & 0xC0) != 0x80)
+		{
+			if (cols >= max_cols) break;
+			cols++;
+		}
+		i++;
+	}
+	return s[:i];
 }
 
 fn long permille_of(long part, long total)
@@ -197,21 +214,35 @@ fn String spark_block(String history, long width, bool ascii)
 	return out.str_view();
 }
 
-// ---- Styled line builder with exact column width tracking ----
+// ---- Styled line builder with exact column width tracking & optional clamping ----
 struct Line
 {
 	DString buf;
 	long cols;
+	long max_cols;
 }
 
 fn Line line_new()
 {
-	return { .buf = dstring::temp_with_capacity(256), .cols = 0 };
+	return { .buf = dstring::temp_with_capacity(256), .cols = 0, .max_cols = 0 };
+}
+
+fn Line line_bounded(long max_cols)
+{
+	return { .buf = dstring::temp_with_capacity(256), .cols = 0, .max_cols = max_cols };
 }
 
 fn void Line.span(&self, bool color, uint hex, bool bold, bool dim, String text)
 {
 	if (text.len == 0) return;
+	String slice = text;
+	if (self.max_cols > 0)
+	{
+		long rem = self.max_cols - self.cols;
+		if (rem <= 0) return;
+		if (utf8_cols(slice) > rem) slice = utf8_take_cols(slice, rem);
+		if (slice.len == 0) return;
+	}
 	if (color)
 	{
 		uint r = (hex >> 16) & 0xFF;
@@ -219,26 +250,26 @@ fn void Line.span(&self, bool color, uint hex, bool bold, bool dim, String text)
 		uint b = hex & 0xFF;
 		if (bold)
 		{
-			self.buf.appendf("\x1b[1;38;2;%d;%d;%dm%s\x1b[0m", r, g, b, text);
+			self.buf.appendf("\x1b[1;38;2;%d;%d;%dm%s\x1b[0m", r, g, b, slice);
 		}
 		else
 		{
-			self.buf.appendf("\x1b[38;2;%d;%d;%dm%s\x1b[0m", r, g, b, text);
+			self.buf.appendf("\x1b[38;2;%d;%d;%dm%s\x1b[0m", r, g, b, slice);
 		}
 	}
 	else if (bold)
 	{
-		self.buf.appendf("\x1b[1m%s\x1b[0m", text);
+		self.buf.appendf("\x1b[1m%s\x1b[0m", slice);
 	}
 	else if (dim)
 	{
-		self.buf.appendf("\x1b[2m%s\x1b[0m", text);
+		self.buf.appendf("\x1b[2m%s\x1b[0m", slice);
 	}
 	else
 	{
-		self.buf.append_string(text);
+		self.buf.append_string(slice);
 	}
-	self.cols += utf8_cols(text);
+	self.cols += utf8_cols(slice);
 }
 
 fn void Line.dim(&self, TuiState* s, String text) => self.span(s.color, INK_MUTED, false, true, text);
@@ -462,14 +493,15 @@ fn Panel build_network(TuiState* s, bool detailed, long inner_w)
 	String dn = s.ascii ? "v" : "↓";
 	String up_s = s.ascii ? "^" : "↑";
 
-	Line l1 = line_new();
+	Line l1 = line_bounded(inner_w);
+	l1.dim(s, "Total ");
 	l1.acc(s, INK_NET, false, string::tformat("%s ", dn));
 	l1.pri(s, pad_left(format_rate(s.snap.net_down), 11));
 	l1.acc(s, INK_NET_UP, false, string::tformat("  %s ", up_s));
 	l1.pri(s, pad_left(format_rate(s.snap.net_up), 11));
 	p.add(l1);
 
-	Line l2 = line_new();
+	Line l2 = line_bounded(inner_w);
 	l2.dim(s, string::tformat("session %s ", dn)); l2.val(s, format_bytes(s.snap.net_sess_down));
 	l2.dim(s, string::tformat("  %s ", up_s)); l2.val(s, format_bytes(s.snap.net_sess_up));
 	p.add(l2);
@@ -484,32 +516,32 @@ fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 {
 	Panel p = panel_new("Disk", "", INK_DISK);
 
-	Line l1 = line_new();
-	l1.dim(s, "read "); l1.pri(s, pad_left(format_rate(s.snap.disk_read), 11));
+	Line l1 = line_bounded(inner_w);
+	l1.dim(s, "I/O  read "); l1.pri(s, pad_left(format_rate(s.snap.disk_read), 11));
 	l1.dim(s, "  write "); l1.pri(s, pad_left(format_rate(s.snap.disk_write), 11));
 	p.add(l1);
 
 	long rpm = permille_of(s.snap.root_used, s.snap.root_total);
 	String rval = string::tformat("%s / %s", format_bytes(s.snap.root_used), format_bytes(s.snap.root_total));
-	p.add(bar_line(s, "root ", rpm, storage_hex(rpm), rval, inner_w > 27 ? inner_w - 27 : 8));
+	p.add(bar_line(s, "Storage ", rpm, storage_hex(rpm), rval, inner_w > 30 ? inner_w - 30 : 8));
 
-	Line l3 = line_new();
+	Line l3 = line_bounded(inner_w);
 	l3.dim(s, "session "); l3.val(s, string::tformat("%s / %s", format_bytes(s.snap.disk_sess_read), format_bytes(s.snap.disk_sess_write)));
 	l3.dim(s, "  avail "); l3.val(s, format_bytes(s.snap.root_avail));
 	p.add(l3);
 
-	Line l4 = line_new();
+	Line l4 = line_bounded(inner_w);
 	String st = s.snap.smart_status_ok < 0 ? "--" : (s.snap.smart_status_ok == 1 ? "OK" : "WARNING");
 	uint sh = s.snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
-	String wear = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
+	String life = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
 	l4.dim(s, "SMART "); l4.acc(s, sh, s.snap.smart_status_ok == 0, st);
-	l4.dim(s, "  wear "); l4.val(s, wear);
+	l4.dim(s, "  life "); l4.val(s, life);
 	if (s.snap.smart_model_len > 0) l4.dim(s, string::tformat("  %s", s.snap.smart_model()));
 	p.add(l4);
 
 	if (detailed)
 	{
-		Line l5 = line_new();
+		Line l5 = line_bounded(inner_w);
 		l5.dim(s, "used "); l5.val(s, s.snap.smart_percentage_used < 0 ? "--" : string::tformat("%d%%", s.snap.smart_percentage_used));
 		l5.dim(s, "  spare ");
 		String sp = s.snap.smart_spare < 0 ? "--" : string::tformat("%d%%", s.snap.smart_spare);
@@ -518,7 +550,7 @@ fn Panel build_disk(TuiState* s, bool detailed, long inner_w)
 		l5.dim(s, "  errors "); l5.val(s, s.snap.smart_media_errors < 0 ? "--" : string::tformat("%d", s.snap.smart_media_errors));
 		p.add(l5);
 
-		Line l6 = line_new();
+		Line l6 = line_bounded(inner_w);
 		l6.dim(s, "written "); l6.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
 		l6.dim(s, "  read "); l6.val(s, format_tb_x100(s.snap.smart_read_tb_x100));
 		l6.dim(s, "  temp "); l6.val(s, format_temp_x10(s.snap.smart_temp_c_x10, s.ascii));
@@ -531,14 +563,14 @@ fn Panel build_thermal(TuiState* s, bool detailed, long inner_w)
 {
 	Panel p = panel_new("Thermal", s.ascii ? "scale 0-100 C" : "scale 0–100 °C", INK_THERM);
 
-	long bw = inner_w > 24 ? inner_w - 24 : 8;
-	p.add(bar_line(s, "P core ", s.snap.temp_p, temp_hex(s.snap.temp_p), pad_left(format_temp_x10(s.snap.temp_p, s.ascii), 7), bw));
-	p.add(bar_line(s, "E core ", s.snap.temp_e, temp_hex(s.snap.temp_e), pad_left(format_temp_x10(s.snap.temp_e, s.ascii), 7), bw));
-	p.add(bar_line(s, "GPU    ", s.snap.temp_gpu, temp_hex(s.snap.temp_gpu), pad_left(format_temp_x10(s.snap.temp_gpu, s.ascii), 7), bw));
-	p.add(bar_line(s, "SoC    ", s.snap.temp_soc, temp_hex(s.snap.temp_soc), pad_left(format_temp_x10(s.snap.temp_soc, s.ascii), 7), bw));
+	long bw = inner_w > 25 ? inner_w - 25 : 8;
+	p.add(bar_line(s, "P-Core  ", s.snap.temp_p, temp_hex(s.snap.temp_p), pad_left(format_temp_x10(s.snap.temp_p, s.ascii), 7), bw));
+	p.add(bar_line(s, "E-Core  ", s.snap.temp_e, temp_hex(s.snap.temp_e), pad_left(format_temp_x10(s.snap.temp_e, s.ascii), 7), bw));
+	p.add(bar_line(s, "GPU     ", s.snap.temp_gpu, temp_hex(s.snap.temp_gpu), pad_left(format_temp_x10(s.snap.temp_gpu, s.ascii), 7), bw));
+	p.add(bar_line(s, "SoC Die ", s.snap.temp_soc, temp_hex(s.snap.temp_soc), pad_left(format_temp_x10(s.snap.temp_soc, s.ascii), 7), bw));
 	if (detailed)
 	{
-		Line l = line_new();
+		Line l = line_bounded(inner_w);
 		l.dim(s, "PMU2 "); l.val(s, format_temp_x10(s.snap.temp_pmu2, s.ascii));
 		l.dim(s, "  SSD "); l.val(s, format_temp_x10(s.snap.temp_ssd, s.ascii));
 		p.add(l);
@@ -546,7 +578,7 @@ fn Panel build_thermal(TuiState* s, bool detailed, long inner_w)
 	String fan = s.snap.fan_rpm < 0 ? "--"
 		: (s.snap.fan_max > 0 ? string::tformat("%d / %d RPM", s.snap.fan_rpm, s.snap.fan_max)
 			: string::tformat("%d RPM", s.snap.fan_rpm));
-	p.add(bar_line(s, "Fan    ", permille_of(s.snap.fan_rpm, s.snap.fan_max), INK_THERM, fan, bw));
+	p.add(bar_line(s, "Fan     ", permille_of(s.snap.fan_rpm, s.snap.fan_max), INK_THERM, fan, bw));
 	return p;
 }
 
@@ -663,11 +695,12 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 {
 	bool bordered = width >= 56;
 	long eff_w = width > 84 ? 84 : width;
-	long raw_pad = 1 + (width - eff_w) / 2;
+	long raw_pad = width > 40 ? 1 + (width - eff_w) / 2 : 0;
 	long side_pad = raw_pad > 60 ? 60 : raw_pad;
 	long content_w = width - side_pad * 2;
-	long inner_w = bordered ? (content_w > 34 ? content_w - 4 : 30) : (content_w > 30 ? content_w : 30);
-	long bar_w = inner_w >= 68 ? 14 : (inner_w >= 54 ? 10 : 8);
+	if (content_w < 20) content_w = 20;
+	long inner_w = bordered ? (content_w > 24 ? content_w - 4 : content_w) : content_w;
+	long bar_w = inner_w >= 68 ? 14 : (inner_w >= 54 ? 10 : (inner_w >= 40 ? 6 : 4));
 
 	String sep = s.ascii ? " | " : " · ";
 	String dot = s.ascii ? "*" : "●";
@@ -685,9 +718,11 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	long top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
 	for (long t = 0; t < top_pad; t++) frame.append_string("\x1b[K\r\n");
 
-	// Header
-	String meta = string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s);
-	Line hdr = line_new();
+	// Header (strictly bounded to content_w)
+	String meta = content_w >= 48
+		? string::tformat("load %s%sup %s%s%ds", load, sep, up, sep, s.interval_s)
+		: string::tformat("up %s%s%ds", up, sep, s.interval_s);
+	Line hdr = line_bounded(content_w);
 	hdr.acc(s, dot_hex, true, string::tformat("%s ", dot));
 	hdr.acc(s, INK_CPU, true, "M4 Monitor");
 	if (s.paused) hdr.acc(s, INK_AMBER, true, " [PAUSED]");
@@ -695,9 +730,10 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	if (hgap > 1)
 	{
 		hdr.buf.append_char_repeat(' ', (sz)hgap);
+		hdr.cols += hgap;
 		hdr.dim(s, meta);
 	}
-	else
+	else if (content_w - hdr.cols > 4)
 	{
 		hdr.dim(s, string::tformat("%s%s", sep, meta));
 	}
@@ -705,11 +741,11 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	frame.append_string(hdr.buf.str_view());
 	frame.append_string("\x1b[K\r\n");
 
-	// Single compact card (8 concise rows)
+	// Single compact card (8 concise rows, every row bounded to inner_w)
 	Panel card;
 
 	// 1. CPU
-	Line r_cpu = line_new();
+	Line r_cpu = line_bounded(inner_w);
 	r_cpu.acc(s, INK_CPU, true, "CPU   ");
 	r_cpu.acc(s, INK_CPU, false, bar_filled(s.snap.cpu_x10, bar_w, s.ascii));
 	r_cpu.trk(s, bar_empty(s.snap.cpu_x10, bar_w, s.ascii));
@@ -726,7 +762,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	card.add(r_cpu);
 
 	// 2. GPU
-	Line r_gpu = line_new();
+	Line r_gpu = line_bounded(inner_w);
 	r_gpu.acc(s, INK_GPU, true, "GPU   ");
 	r_gpu.acc(s, INK_GPU, false, bar_filled(s.snap.gpu_x10, bar_w, s.ascii));
 	r_gpu.trk(s, bar_empty(s.snap.gpu_x10, bar_w, s.ascii));
@@ -744,7 +780,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 
 	// 3. Memory
 	long mem_pm = permille_of(s.snap.mem_used, s.snap.total_memory);
-	Line r_mem = line_new();
+	Line r_mem = line_bounded(inner_w);
 	r_mem.acc(s, INK_MEM, true, "Mem   ");
 	r_mem.acc(s, INK_MEM, false, bar_filled(mem_pm, bar_w, s.ascii));
 	r_mem.trk(s, bar_empty(mem_pm, bar_w, s.ascii));
@@ -756,23 +792,24 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_mem);
 
-	// 4. Disk
+	// 4. Storage capacity + Disk I/O clearly separated
 	long rpm = permille_of(s.snap.root_used, s.snap.root_total);
-	Line r_dsk = line_new();
-	r_dsk.acc(s, INK_DISK, true, "Disk  ");
+	Line r_dsk = line_bounded(inner_w);
+	r_dsk.acc(s, INK_DISK, true, "Store ");
 	r_dsk.acc(s, storage_hex(rpm), false, bar_filled(rpm, bar_w, s.ascii));
 	r_dsk.trk(s, bar_empty(rpm, bar_w, s.ascii));
 	r_dsk.pri(s, string::tformat(" %s / %s", format_bytes(s.snap.root_used), format_bytes(s.snap.root_total)));
 	if (inner_w >= 62)
 	{
-		r_dsk.dim(s, string::tformat("%sR ", sep)); r_dsk.val(s, format_rate(s.snap.disk_read));
+		r_dsk.dim(s, string::tformat("%sI/O R ", sep)); r_dsk.val(s, format_rate(s.snap.disk_read));
 		r_dsk.dim(s, " W "); r_dsk.val(s, format_rate(s.snap.disk_write));
 	}
 	card.add(r_dsk);
 
-	// 5. Network (tight arrow-to-rate pairing so small values stay cohesive)
-	Line r_net = line_new();
+	// 5. Network (explicitly labeled Total so users know it's aggregate, not single-iface)
+	Line r_net = line_bounded(inner_w);
 	r_net.acc(s, INK_NET, true, "Net   ");
+	r_net.dim(s, "Total ");
 	r_net.acc(s, INK_NET, false, string::tformat("%s ", dn));
 	r_net.pri(s, format_rate(s.snap.net_down));
 	r_net.acc(s, INK_NET_UP, false, string::tformat("  %s ", up_s));
@@ -786,8 +823,8 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_net);
 
-	// 6. Thermal + Fan
-	Line r_thm = line_new();
+	// 6. Thermal + Fan (compact abbreviations kept for compact mode)
+	Line r_thm = line_bounded(inner_w);
 	r_thm.acc(s, INK_THERM, true, "Therm ");
 	r_thm.dim(s, "P "); r_thm.acc(s, s.snap.temp_p >= 700 ? temp_hex(s.snap.temp_p) : INK_TEXT, s.snap.temp_p >= 700, compact_temp(s.snap.temp_p, s.ascii));
 	r_thm.dim(s, " E "); r_thm.acc(s, s.snap.temp_e >= 700 ? temp_hex(s.snap.temp_e) : INK_TEXT, s.snap.temp_e >= 700, compact_temp(s.snap.temp_e, s.ascii));
@@ -801,7 +838,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	card.add(r_thm);
 
 	// 7. Power
-	Line r_pwr = line_new();
+	Line r_pwr = line_bounded(inner_w);
 	r_pwr.acc(s, INK_POWER, true, "Power ");
 	r_pwr.dim(s, "Sys "); r_pwr.pri(s, format_watts_mw(s.snap.power_system));
 	r_pwr.dim(s, string::tformat("%sSoC ", sep)); r_pwr.pri(s, format_watts_mw(s.snap.soc_package));
@@ -813,14 +850,14 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	}
 	card.add(r_pwr);
 
-	// 8. SMART
-	Line r_smt = line_new();
+	// 8. SMART (unambiguous "life" instead of "wear")
+	Line r_smt = line_bounded(inner_w);
 	String st = s.snap.smart_status_ok < 0 ? "--" : (s.snap.smart_status_ok == 1 ? "OK" : "WARNING");
 	uint sh = s.snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
-	String wear = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
+	String life = s.snap.smart_wear_remaining < 0 ? "--" : string::tformat("%d%%", s.snap.smart_wear_remaining);
 	r_smt.acc(s, INK_DISK, true, "SMART ");
 	r_smt.acc(s, sh, s.snap.smart_status_ok == 0, st);
-	r_smt.dim(s, string::tformat("%swear ", sep)); r_smt.val(s, wear);
+	r_smt.dim(s, string::tformat("%slife ", sep)); r_smt.val(s, life);
 	r_smt.dim(s, sep); r_smt.val(s, format_tb_x100(s.snap.smart_written_tb_x100));
 	r_smt.dim(s, sep); r_smt.val(s, format_temp_x10(s.snap.smart_temp_c_x10, s.ascii));
 	card.add(r_smt);
@@ -834,10 +871,10 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 		frame.append_string("\x1b[K\r\n");
 	}
 
-	// Footer
+	// Footer (strictly bounded to content_w)
 	String phint = s.paused ? "resume" : "pause";
 	String fright = s.paused ? "paused" : string::tformat("refresh %ds", s.interval_s);
-	Line ftr = line_new();
+	Line ftr = line_bounded(content_w);
 	ftr.acc(s, INK_KEY, true, "q"); ftr.dim(s, string::tformat(" quit%s", sep));
 	ftr.acc(s, INK_KEY, true, "c"); ftr.dim(s, string::tformat(" full%s", sep));
 	ftr.acc(s, INK_KEY, true, "space"); ftr.dim(s, string::tformat(" %s%s", phint, sep));
@@ -846,6 +883,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	if (fgap > 1)
 	{
 		ftr.buf.append_char_repeat(' ', (sz)fgap);
+		ftr.cols += fgap;
 		ftr.dim(s, fright);
 	}
 	frame.append_char_repeat(' ', (sz)side_pad);
@@ -856,7 +894,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 	{
 		frame.append_string("\r\n");
 		frame.append_char_repeat(' ', (sz)side_pad);
-		Line dl = line_new();
+		Line dl = line_bounded(content_w);
 		dl.dim(s, string::tformat("diag mode %d (compact): net %dms disk %dms therm %dms gpu %dms smart %dms wake %d tick %d",
 			s.mode, s.net_ms, s.disk_ms, s.therm_ms, s.gpu_ms, s.smart_ms, s.wake_count, s.ticks));
 		frame.append_string(dl.buf.str_view());
@@ -869,7 +907,7 @@ fn String render_compact_frame(TuiState* s, long width, long height)
 
 fn String render_frame(TuiState* s, long width, long height)
 {
-	if (s.compact || height < 24) return render_compact_frame(s, width, height);
+	if (s.compact || height < 24 || width < 56) return render_compact_frame(s, width, height);
 	bool wide = width >= 100;
 	bool detailed = height >= 26 && (wide || height >= 42);
 	bool tall = wide && height >= 36;
