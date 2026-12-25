@@ -299,7 +299,7 @@ static void counter_update(CounterState *st, const CounterSample *samples,
     st->has_baseline = 1;
 }
 
-/* ---- network aggregate: NET_RT_IFLIST2, en*/pdp_ip, up + running ---- */
+/* ---- network aggregate: NET_RT_IFLIST2, en* / pdp_ip, up + running ---- */
 
 static CounterState net_state;
 static int net_available = 0;
