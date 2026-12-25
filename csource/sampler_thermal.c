@@ -5,6 +5,9 @@
 #include <string.h>
 #include "sampler.h"
 #include "sampler_internal.h"
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 
 static inline double now_seconds(void) { return probe_now_seconds(); }
 

@@ -7,6 +7,9 @@
 #include "counter.h"
 #include "sampler.h"
 #include "sampler_internal.h"
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 
 static inline double now_seconds(void) { return probe_now_seconds(); }
 static inline int64_t clamp_i64(uint64_t v) { return probe_clamp_i64(v); }
@@ -465,6 +468,5 @@ void probe_net_on_wake(void) {
     name_cache_count = 0;
     type_cache_count = 0;
     last_type_batch = -1000.0;
-    virt_cache_count = 0;
 #endif
 }

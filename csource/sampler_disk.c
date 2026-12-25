@@ -721,4 +721,7 @@ void probe_disk_on_wake(void) {
     last_disk_refresh = -1000.0;
     last_root_refresh = -1000.0;
     last_smart_refresh = -1000.0;
+#if defined(__APPLE__)
+    virt_cache_count = 0;
+#endif
 }
