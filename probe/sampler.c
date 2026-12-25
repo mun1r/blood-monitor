@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -10,7 +11,6 @@
 #include <sys/sysctl.h>
 #else
 #include <stdio.h>
-#include <stdlib.h>
 #endif
 
 /* Sampler slice 2: CPU% total + memory breakdown.
@@ -96,6 +96,31 @@ int64_t probe_uptime_seconds(void) {
     double c = continuous_seconds();
     return c >= 0.0 ? (int64_t)c : -1;
 }
+
+static int64_t load_1m_x100 = -1;
+static int64_t load_5m_x100 = -1;
+static int64_t load_15m_x100 = -1;
+
+static int64_t load_x100_of(double v) {
+    if (v != v || v < 0.0 || v > 100000.0) return -1;
+    return (int64_t)(v * 100.0 + 0.5);
+}
+
+int64_t probe_loadavg_refresh(void) {
+    double avg[3] = {0.0, 0.0, 0.0};
+    if (getloadavg(avg, 3) != 3) {
+        load_1m_x100 = load_5m_x100 = load_15m_x100 = -1;
+        return 0;
+    }
+    load_1m_x100 = load_x100_of(avg[0]);
+    load_5m_x100 = load_x100_of(avg[1]);
+    load_15m_x100 = load_x100_of(avg[2]);
+    return (load_1m_x100 >= 0 && load_5m_x100 >= 0 && load_15m_x100 >= 0) ? 1 : 0;
+}
+
+int64_t probe_load_1m_x100(void) { return load_1m_x100; }
+int64_t probe_load_5m_x100(void) { return load_5m_x100; }
+int64_t probe_load_15m_x100(void) { return load_15m_x100; }
 
 int64_t probe_total_memory_bytes(void) {
 #if defined(__APPLE__)
@@ -698,6 +723,9 @@ static int64_t diag_classify_count = 0, diag_ip_count = 0;
 /* v6 GPU utilization + internal NVMe SMART state. -1 = unavailable,
  * never a fabricated 0. smart_model is text kind 4. */
 static int64_t gpu_percent_x10 = -1;
+static int64_t gpu_renderer_x10 = -1;
+static int64_t gpu_tiler_x10 = -1;
+static int64_t gpu_mem_in_use_bytes = -1;
 static double last_gpu_refresh = -1000.0;
 static int64_t diag_gpu_ms = -1;
 static int smart_available = 0;
@@ -1244,20 +1272,47 @@ int64_t probe_disk_refresh(void) {
 static io_service_t gpu_service = 0;
 static double last_gpu_search = -1000.0;
 
-static int read_gpu_usage(io_service_t service, double *out) {
+static int read_gpu_usage(io_service_t service, double *out,
+                          double *renderer_out, double *tiler_out,
+                          int64_t *mem_out) {
     if (service == 0 || !out) return 0;
     CFTypeRef prop = IORegistryEntryCreateCFProperty(
         service, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
     if (!prop) return 0;
     int found = 0;
+    if (renderer_out) *renderer_out = -1.0;
+    if (tiler_out) *tiler_out = -1.0;
+    if (mem_out) *mem_out = -1;
     if (CFGetTypeID(prop) == CFDictionaryGetTypeID()) {
+        CFDictionaryRef dict = (CFDictionaryRef)prop;
         double value = 0.0;
         if (cfnumber_double(CFDictionaryGetValue(
-                (CFDictionaryRef)prop, CFSTR("Device Utilization %")),
+                dict, CFSTR("Device Utilization %")),
                 &value) &&
             value == value && value >= 0.0 && value <= 100.0) {
             *out = value;
             found = 1;
+            double rv = 0.0;
+            if (renderer_out &&
+                cfnumber_double(CFDictionaryGetValue(
+                    dict, CFSTR("Renderer Utilization %")), &rv) &&
+                rv == rv && rv >= 0.0 && rv <= 100.0) {
+                *renderer_out = rv;
+            }
+            double tv = 0.0;
+            if (tiler_out &&
+                cfnumber_double(CFDictionaryGetValue(
+                    dict, CFSTR("Tiler Utilization %")), &tv) &&
+                tv == tv && tv >= 0.0 && tv <= 100.0) {
+                *tiler_out = tv;
+            }
+            int64_t mv = 0;
+            if (mem_out &&
+                cfnumber_i64(CFDictionaryGetValue(
+                    dict, CFSTR("In use system memory")), &mv) &&
+                mv >= 0) {
+                *mem_out = mv;
+            }
         }
     }
     CFRelease(prop);
@@ -1272,7 +1327,7 @@ static io_service_t find_gpu_service(void) {
     io_service_t selected = 0, candidate = 0;
     while ((candidate = IOIteratorNext(iter)) != 0) {
         double usage = 0.0;
-        if (read_gpu_usage(candidate, &usage)) {
+        if (read_gpu_usage(candidate, &usage, NULL, NULL, NULL)) {
             selected = candidate;
             break;
         }
@@ -1283,10 +1338,11 @@ static io_service_t find_gpu_service(void) {
 }
 
 static int gpu_refresh_inner(double now) {
-    double usage = 0.0;
+    double usage = 0.0, renderer = -1.0, tiler = -1.0;
+    int64_t mem_in_use = -1;
     int found = 0;
     if (gpu_service != 0) {
-        found = read_gpu_usage(gpu_service, &usage);
+        found = read_gpu_usage(gpu_service, &usage, &renderer, &tiler, &mem_in_use);
         if (!found) {
             IOObjectRelease(gpu_service);
             gpu_service = 0;
@@ -1296,7 +1352,7 @@ static int gpu_refresh_inner(double now) {
         last_gpu_search = now;
         gpu_service = find_gpu_service();
         if (gpu_service != 0) {
-            found = read_gpu_usage(gpu_service, &usage);
+            found = read_gpu_usage(gpu_service, &usage, &renderer, &tiler, &mem_in_use);
             if (!found) {
                 IOObjectRelease(gpu_service);
                 gpu_service = 0;
@@ -1304,6 +1360,9 @@ static int gpu_refresh_inner(double now) {
         }
     }
     gpu_percent_x10 = found ? (int64_t)(usage * 10.0 + 0.5) : -1;
+    gpu_renderer_x10 = (found && renderer >= 0.0) ? (int64_t)(renderer * 10.0 + 0.5) : -1;
+    gpu_tiler_x10 = (found && tiler >= 0.0) ? (int64_t)(tiler * 10.0 + 0.5) : -1;
+    gpu_mem_in_use_bytes = found ? mem_in_use : -1;
     return found;
 }
 
@@ -1810,6 +1869,9 @@ int64_t probe_gpu_refresh(void) {
 #endif
 }
 int64_t probe_gpu_percent_x10(void) { return gpu_percent_x10; }
+int64_t probe_gpu_renderer_x10(void) { return gpu_renderer_x10; }
+int64_t probe_gpu_tiler_x10(void) { return gpu_tiler_x10; }
+int64_t probe_gpu_mem_in_use_bytes(void) { return gpu_mem_in_use_bytes; }
 int64_t probe_diag_gpu_ms(void) { return diag_gpu_ms; }
 
 /* SMART changes slowly and enumeration is the expensive part:
@@ -2850,6 +2912,9 @@ static void handle_wake(void) {
     }
     last_gpu_search = -1000.0;
     gpu_percent_x10 = -1;
+    gpu_renderer_x10 = -1;
+    gpu_tiler_x10 = -1;
+    gpu_mem_in_use_bytes = -1;
 
     smc_close();
     smc_setup_done = 0;

@@ -1,6 +1,6 @@
 Package {
     name: "probe"
-    version: "0.0.1"
+    version: "0.0.22"
     entry: "probe.main"
     toolchain: "0.0.22"
     deps: [

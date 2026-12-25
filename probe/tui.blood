@@ -12,6 +12,7 @@ struct State {
     ticks: u64 = 0
     mode: i64 = 0
     interval_s: i64 = 2
+    paused: bool = false
     diag: bool = false
     ascii: bool = false
     color: bool = true
@@ -170,7 +171,7 @@ priv fn sep(s: view State) -> str {
 /// One group panel: rounded border in wide layout, plain stack when
 /// narrow/short so the groups themselves always fit. Caller must
 /// v.end(move g) after drawing the group lines.
-priv fn panel_open(s: view State, mut v: tui.View<Msg>, title: str, hex: u32, wide: bool) -> tui.Group {
+priv fn panel_open_note(s: view State, mut v: tui.View<Msg>, title: str, note: str, hex: u32, wide: bool) -> tui.Group {
     let border = if wide && !s.ascii {
         tui.Border.Rounded
     } else if wide {
@@ -184,8 +185,19 @@ priv fn panel_open(s: view State, mut v: tui.View<Msg>, title: str, hex: u32, wi
         border: border,
         border_color: if s.color { tui.Color.hex(hex) } else { tui.Color.default() },
     })
-    v.text(title, .{ foreground: sty(s.color, hex, true).foreground, bold: true })
+    if note == "" {
+        v.text(title, .{ foreground: sty(s.color, hex, true).foreground, bold: true })
+    } else {
+        v.rich() { mut v =>
+            v.span(title, sty(s.color, hex, true))
+            v.span("  $note", dim_sty())
+        }
+    }
     g
+}
+
+priv fn panel_open(s: view State, mut v: tui.View<Msg>, title: str, hex: u32, wide: bool) -> tui.Group {
+    panel_open_note(s, mut v, title, "", hex, wide)
 }
 
 priv fn bar_line(s: view State, mut v: tui.View<Msg>, label: str, permille: i64, hex: u32, value: str, bar_w: i64) {
@@ -293,9 +305,25 @@ priv fn group_cpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: boo
 }
 
 priv fn group_gpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bool, inner_w: i64) {
-    let g = panel_open(s, mut v, "GPU", INK_GPU, wide)
+    let note = if s.snap.gpu_mem_in_use >= 0 {
+        "mem ${format_bytes(s.snap.gpu_mem_in_use)}"
+    } else {
+        ""
+    }
+    let g = panel_open_note(s, mut v, "GPU", note, INK_GPU, wide)
         let gpu = format_percent_x10(s.snap.gpu_x10)
-        bar_line(s, mut v, "", s.snap.gpu_x10, INK_GPU, gpu, inner_w - 22)
+        let has_rt = s.snap.gpu_renderer_x10 >= 0 || s.snap.gpu_tiler_x10 >= 0
+        let suffix = if has_rt {
+            "$gpu  R:${format_percent_x10(s.snap.gpu_renderer_x10)} T:${format_percent_x10(s.snap.gpu_tiler_x10)}"
+        } else {
+            gpu
+        }
+        let bar_w = if has_rt {
+            if inner_w > 28 { inner_w - 28 } else { 8 }
+        } else {
+            if inner_w > 22 { inner_w - 22 } else { 8 }
+        }
+        bar_line(s, mut v, "", s.snap.gpu_x10, INK_GPU, suffix, bar_w)
         if detailed {
             spark_row(s, mut v, s.gpu_history, INK_GPU, inner_w)
         }
@@ -467,14 +495,18 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
     let col_w = if wide { (width - 4) / 2 - 4 } else { width - 4 }
     let inner_w = if col_w > 30 { col_w } else { 30 }
     let up = uptime_str(s.snap.uptime)
+    let load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100)
     let separator = sep(s)
     v.col(tui.Box { width: tui.Sizing.Fill, height: tui.Sizing.Fill, padding: tui.Insets.xy(1, 0), gap: if wide { 1 } else { 0 } }) { mut v =>
         v.rich() { mut v =>
             v.span("Blood Monitor", sty(s.color, INK_CPU, true))
+            if s.paused {
+                v.span(" [PAUSED]", sty(s.color, INK_AMBER, true))
+            }
             if wide {
-                v.span("${separator}uptime $up${separator}refresh ${s.interval_s}s${separator}${s.snap.cpus} logical CPUs", dim_sty())
+                v.span("${separator}load $load${separator}uptime $up${separator}refresh ${s.interval_s}s${separator}${s.snap.cpus} CPUs", dim_sty())
             } else {
-                v.span("${separator}uptime $up${separator}refresh ${s.interval_s}s", dim_sty())
+                v.span("${separator}load $load${separator}up $up${separator}${s.interval_s}s", dim_sty())
             }
         }
         if wide {
@@ -500,7 +532,8 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
             group_thermal(s, mut v, wide, detailed, inner_w)
             group_power(s, mut v, wide, detailed, inner_w)
         }
-        v.text("q quit${separator}refresh ${s.interval_s}s${separator}tick ${s.ticks}", .{ dim: true })
+        let pause_hint = if s.paused { "resume" } else { "pause" }
+        v.text("q quit${separator}space $pause_hint${separator}+/- ${s.interval_s}s${separator}tick ${s.ticks}", .{ dim: true })
         if s.diag {
             v.text("diag mode ${s.mode}: net ${s.net_ms}ms disk ${s.disk_ms}ms therm ${s.therm_ms}ms gpu ${s.gpu_ms}ms smart ${s.smart_ms}ms classify x${s.classify_count} ip x${s.ip_count} wake ${s.wake_count} skipped ${s.skipped}", .{ dim: true })
         }
@@ -526,13 +559,18 @@ priv fn refresh_state(mut s: State) needs { Sampler } {
 priv fn update_tui(mut s: State, msg: Msg) -> tui.Action needs { Sampler } {
     match msg {
         .Tick => {
-            // Coalesce: if a slow refresh queued ticks behind it, drop
-            // the catch-up burst instead of refreshing back-to-back.
-            let coalesce_ms = s.interval_s * 750
+            if s.paused { return .None }
+            // Timer wakes every 1 s so live +/- interval edits apply
+            // immediately. Gate sampling by interval_s (with 150 ms
+            // jitter margin) and coalesce catch-up bursts (<500 ms).
+            let target_ms = s.interval_s * 1000 - 150
             let now = Sampler.now_ms()
-            if s.last_refresh_ms > 0 && now - s.last_refresh_ms < coalesce_ms {
-                s.skipped += 1
-                return .None
+            if s.last_refresh_ms > 0 {
+                let elapsed = now - s.last_refresh_ms
+                if elapsed < target_ms {
+                    if elapsed < 500 { s.skipped += 1 }
+                    return .None
+                }
             }
             s.last_refresh_ms = now
             refresh_state(mut s)
@@ -542,12 +580,31 @@ priv fn update_tui(mut s: State, msg: Msg) -> tui.Action needs { Sampler } {
     }
 }
 
-pub fn on_key_tui(ev: terminal.Event) -> tui.Action {
+pub fn on_key_tui(mut s: State, ev: terminal.Event) -> tui.Action {
     if ev is terminal.Event.Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return .None }
         if ev.types('q') || ev.types('Q') { return .Quit }
         if (mods & terminal.MOD_CTRL) != 0u8 && (code == 99u32 || code == 67u32 || code == 3u32) {
             return .Quit
+        }
+        if ev.types(' ') || ev.types('p') || ev.types('P') {
+            s.paused = !s.paused
+            if !s.paused { s.last_refresh_ms = 0 }
+            return .Redraw
+        }
+        if ev.types('+') || ev.types('=') {
+            if s.interval_s < 10 {
+                s.interval_s += 1
+                return .Redraw
+            }
+            return .None
+        }
+        if ev.types('-') || ev.types('_') {
+            if s.interval_s > 1 {
+                s.interval_s -= 1
+                return .Redraw
+            }
+            return .None
         }
     }
     .None
@@ -568,7 +625,6 @@ pub fn run_tui(mode: i64, diag: bool, interval_s: i64) -> u8 needs { std.sys.Hos
     let inbox = std.sync.Channel.new<Msg>(16)
     defer std.sync.Channel.release(inbox)
     let safe_interval = if interval_s >= 1 && interval_s <= 10 { interval_s } else { 2 }
-    let refresh_ms = safe_interval * 1000
     let state = State {
         mode: mode, interval_s: safe_interval, diag: diag, ascii: ascii, color: color,
     }
@@ -577,7 +633,7 @@ pub fn run_tui(mode: i64, diag: bool, interval_s: i64) -> u8 needs { std.sys.Hos
     let status = scope {
         let timer = fork {
             while true {
-                let slept = try { std.tasks.sleep(std.time.millis(refresh_ms))? }
+                let slept = try { std.tasks.sleep(std.time.millis(1000))? }
                 if slept is .Err(_) { break }
                 if inbox.send(.Tick) is .Err(_) { break }
                 let _ = waker.wake()
@@ -587,7 +643,7 @@ pub fn run_tui(mode: i64, diag: bool, interval_s: i64) -> u8 needs { std.sys.Hos
             mut rt, mut state, config, wake, inbox,
             { mut s, mut v => draw_tui(s, mut v) },
             { mut s, move msg => update_tui(mut s, msg) },
-            { _, ev, _ => on_key_tui(ev) },
+            { mut s, ev, _ => on_key_tui(mut s, ev) },
         )
         std.sync.Channel.close(inbox)
         std.tasks.Task.cancel(move timer)
@@ -599,7 +655,9 @@ pub fn run_tui(mode: i64, diag: bool, interval_s: i64) -> u8 needs { std.sys.Hos
 priv fn fixture_state() -> State {
     State {
         snap: Snapshot {
-            cpus: 10, uptime: 90061, total_memory: 17179869184, cpu_x10: 123,
+            cpus: 10, uptime: 90061,
+            load_1m_x100: 176, load_5m_x100: 160, load_15m_x100: 146,
+            total_memory: 17179869184, cpu_x10: 123,
             p_cores: 4, e_cores: 6, cpu_p_x10: 185, cpu_e_x10: 82,
             core_pcts: [50, 70, 80, 90, 100, 100, 150, 180, 200, 210],
             core_kinds: [CORE_E, CORE_E, CORE_E, CORE_E, CORE_E, CORE_E, CORE_P, CORE_P, CORE_P, CORE_P],
@@ -617,6 +675,7 @@ priv fn fixture_state() -> State {
             power_system: 3700, power_adapter: 4000, soc_cpu: 220,
             soc_gpu: 190, soc_ane: 0, soc_dram: 160, soc_dcs: -1,
             soc_package: 790, gpu_x10: 87,
+            gpu_renderer_x10: 62, gpu_tiler_x10: 21, gpu_mem_in_use: 157286400,
             smart_model: "APPLE SSD AP0256Z", smart_status_ok: 1,
             smart_percentage_used: 1, smart_wear_remaining: 99,
             smart_spare: 100, smart_spare_threshold: 10,
@@ -626,7 +685,7 @@ priv fn fixture_state() -> State {
         history: " .:-=+*#@", gpu_history: " .:-=+*#@",
         net_history: " .:-=+*#@",
         power_history: " .:-=+*#@", ticks: 175,
-        mode: 0, interval_s: 2, diag: false, ascii: false, color: true,
+        mode: 0, interval_s: 2, paused: false, diag: false, ascii: false, color: true,
         net_ms: 0, disk_ms: 0, therm_ms: 34, gpu_ms: 1, smart_ms: 5,
         classify_count: 2, ip_count: 12, wake_count: 0,
         skipped: 0, last_refresh_ms: 0,
@@ -668,19 +727,39 @@ test "layout bar sparkline seams" {
     assert uptime_str(-1) == "--"
 }
 
-test "quit key handles q, Q, Ctrl+C and ignores key release" {
-    assert on_key_tui(terminal.Event.Key { code: 113u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Quit
-    assert on_key_tui(terminal.Event.Key { code: 81u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Quit
-    assert on_key_tui(terminal.Event.Key { code: 113u32, mods: 0u8, kind: terminal.KEY_RELEASE }) is .None
-    assert on_key_tui(terminal.Event.Key { code: 99u32, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }) is .Quit
-    assert on_key_tui(terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .None
+test "tui keys handle quit, pause/resume, live interval, and ignore key release" {
+    let s = fixture_state()
+    assert on_key_tui(mut s, terminal.Event.Key { code: 113u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Quit
+    assert on_key_tui(mut s, terminal.Event.Key { code: 81u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Quit
+    assert on_key_tui(mut s, terminal.Event.Key { code: 113u32, mods: 0u8, kind: terminal.KEY_RELEASE }) is .None
+    assert on_key_tui(mut s, terminal.Event.Key { code: 99u32, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }) is .Quit
+    assert on_key_tui(mut s, terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .None
+    // Space and 'p' toggle pause
+    assert s.paused == false
+    assert on_key_tui(mut s, terminal.Event.Key { code: 32u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Redraw
+    assert s.paused == true
+    assert on_key_tui(mut s, terminal.Event.Key { code: 112u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Redraw
+    assert s.paused == false
+    // '-' decrements down to 1, then no-op
+    assert s.interval_s == 2
+    assert on_key_tui(mut s, terminal.Event.Key { code: 45u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Redraw
+    assert s.interval_s == 1
+    assert on_key_tui(mut s, terminal.Event.Key { code: 45u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .None
+    assert s.interval_s == 1
+    // '+' increments up to 10, then no-op
+    s.interval_s = 9
+    assert on_key_tui(mut s, terminal.Event.Key { code: 43u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .Redraw
+    assert s.interval_s == 10
+    assert on_key_tui(mut s, terminal.Event.Key { code: 43u32, mods: 0u8, kind: terminal.KEY_PRESS }) is .None
+    assert s.interval_s == 10
 }
 
-test "tui wide draws all groups and per-core E/P without diag" {
+test "tui wide draws all groups, loadavg, gpu detail, and per-core E/P without diag" {
     let state = fixture_state()
     let app = tui.TestApp.new<Msg>(120, 32)
     app.draw { mut v => draw_tui(state, mut v) }
     assert app.contains("Blood Monitor")
+    assert app.contains("load 1.76 1.60 1.46")
     assert app.contains("uptime 1d 1h 1m")
     assert app.contains("CPU")
     assert app.contains("12.3%")
@@ -689,7 +768,9 @@ test "tui wide draws all groups and per-core E/P without diag" {
     assert app.contains("E0:")
     assert app.contains("P9:")
     assert app.contains("GPU")
+    assert app.contains("mem 150.0 MiB")
     assert app.contains("8.7%")
+    assert app.contains("R:6.2% T:2.1%")
     assert app.contains("Memory")
     assert app.contains("8.0 GiB / 16.0 GiB")
     assert app.contains("Network")
@@ -714,12 +795,15 @@ test "tui wide draws all groups and per-core E/P without diag" {
     assert app.contains("dcs")
     assert app.contains("--")
     assert app.contains("q quit")
+    assert app.contains("space pause")
+    assert app.contains("[PAUSED]") == false
     assert app.contains("diag mode") == false
 }
 
-test "tui tall renders 2-column per-core E/P bars and custom interval" {
+test "tui tall renders 2-column per-core E/P bars, custom interval, and paused badge" {
     let state = fixture_state()
     state.interval_s = 1
+    state.paused = true
     let full = "..............................................................."[0..60].clone()
     state.history = full.clone()
     state.gpu_history = full.clone()
@@ -727,6 +811,8 @@ test "tui tall renders 2-column per-core E/P bars and custom interval" {
     state.power_history = full
     let app = tui.TestApp.new<Msg>(120, 38)
     app.draw { mut v => draw_tui(state, mut v) }
+    assert app.contains("[PAUSED]")
+    assert app.contains("space resume")
     assert app.contains("refresh 1s")
     assert app.contains("1m ")
     assert app.contains("2m ") == false
@@ -767,5 +853,5 @@ test "tui diag footer only with flag, ascii fallback" {
     app.draw { mut v => draw_tui(state, mut v) }
     assert app.contains("diag mode 0: net 0ms disk 0ms therm 34ms gpu 1ms smart 5ms classify x2 ip x12 wake 0 skipped 0")
     assert app.contains("48.1 C")
-    assert app.contains("uptime 1d 1h 1m | refresh 2s")
+    assert app.contains("load 1.76 1.60 1.46 | uptime 1d 1h 1m | refresh 2s")
 }

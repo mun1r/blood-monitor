@@ -60,6 +60,9 @@ extern service Sampler {
     fn diag_therm_ms() -> i64 = "probe_diag_therm_ms"
     fn gpu_refresh() -> i64 = "probe_gpu_refresh"
     fn gpu_percent_x10() -> i64 = "probe_gpu_percent_x10"
+    fn gpu_renderer_x10() -> i64 = "probe_gpu_renderer_x10"
+    fn gpu_tiler_x10() -> i64 = "probe_gpu_tiler_x10"
+    fn gpu_mem_in_use_bytes() -> i64 = "probe_gpu_mem_in_use_bytes"
     fn diag_gpu_ms() -> i64 = "probe_diag_gpu_ms"
     fn smart_refresh() -> i64 = "probe_smart_refresh"
     fn smart_status_ok() -> i64 = "probe_smart_status_ok"
@@ -83,6 +86,10 @@ extern service Sampler {
     fn cpu_p_avg_x10() -> i64 = "probe_cpu_p_avg_x10"
     fn cpu_e_avg_x10() -> i64 = "probe_cpu_e_avg_x10"
     fn copy_cpu_cores(mut out_x10: [i64], mut out_kind: [u8]) -> i64 = "probe_copy_cpu_cores"
+    fn loadavg_refresh() -> i64 = "probe_loadavg_refresh"
+    fn load_1m_x100() -> i64 = "probe_load_1m_x100"
+    fn load_5m_x100() -> i64 = "probe_load_5m_x100"
+    fn load_15m_x100() -> i64 = "probe_load_15m_x100"
 }
 
 pub const MAX_CORES: u64 = 64
@@ -360,9 +367,25 @@ pub fn history_push(history: str, cpu_x10: i64) -> str {
     if h.len() > 60 { h[1..61].clone() } else { h }
 }
 
+pub fn format_x100(x100: i64) -> str {
+    if x100 < 0 { return "--" }
+    let whole = x100 / 100
+    let frac = x100 % 100
+    if frac < 10 { return "$whole.0$frac" }
+    "$whole.$frac"
+}
+
+pub fn format_loadavg(l1: i64, l5: i64, l15: i64) -> str {
+    if l1 < 0 && l5 < 0 && l15 < 0 { return "--" }
+    "${format_x100(l1)} ${format_x100(l5)} ${format_x100(l15)}"
+}
+
 pub struct Snapshot {
     pub cpus: i64 = 0
     pub uptime: i64 = 0
+    pub load_1m_x100: i64 = -1
+    pub load_5m_x100: i64 = -1
+    pub load_15m_x100: i64 = -1
     pub total_memory: i64 = 0
     pub cpu_x10: i64 = -1
     pub p_cores: i64 = 0
@@ -417,6 +440,9 @@ pub struct Snapshot {
     pub soc_dcs: i64 = -1
     pub soc_package: i64 = -1
     pub gpu_x10: i64 = -1
+    pub gpu_renderer_x10: i64 = -1
+    pub gpu_tiler_x10: i64 = -1
+    pub gpu_mem_in_use: i64 = -1
     pub smart_model: str = ""
     pub smart_status_ok: i64 = -1
     pub smart_critical_warning: i64 = -1
@@ -441,6 +467,11 @@ fn json_percent_or_null(x10: i64) -> str {
     let whole = x10 / 10
     let frac = x10 % 10
     "$whole.$frac"
+}
+
+fn json_x100_or_null(x100: i64) -> str {
+    if x100 < 0 { return "null" }
+    format_x100(x100)
 }
 
 fn iface_line(label: str, name: str, ip: str, down: i64, up: i64, sess_down: i64, sess_up: i64) -> str {
@@ -525,6 +556,10 @@ fn snapshot_text(s: Snapshot) -> str {
     let sdcs = format_watts_mw(s.soc_dcs)
     let spkg = format_watts_mw(s.soc_package)
     let gpu = format_percent_x10(s.gpu_x10)
+    let gpu_rend = format_percent_x10(s.gpu_renderer_x10)
+    let gpu_tiler = format_percent_x10(s.gpu_tiler_x10)
+    let gpu_mem = format_bytes(s.gpu_mem_in_use)
+    let loadavg = format_loadavg(s.load_1m_x100, s.load_5m_x100, s.load_15m_x100)
     let smart_status = if s.smart_status_ok < 0 { "--" } else if s.smart_status_ok == 1 { "OK" } else { "WARNING" }
     let smart_model = if s.smart_model == "" { "--" } else { s.smart_model }
     let smart_wear = if s.smart_wear_remaining < 0 { "--" } else { "${s.smart_wear_remaining}%" }
@@ -538,8 +573,10 @@ fn snapshot_text(s: Snapshot) -> str {
     "Blood probe snapshot
 logical_cpus: ${s.cpus}
 uptime_seconds: ${s.uptime}
+load_average: $loadavg
 cpu_percent: $cpu
 ${cores_block}gpu_percent: $gpu
+gpu_detail: renderer $gpu_rend tiler $gpu_tiler memory $gpu_mem
 memory_used: $used / $total
 memory_app: $app
 memory_wired: $wired
@@ -611,6 +648,12 @@ fn snapshot_json(s: Snapshot) -> str {
     let sdcs = json_i64_or_null(s.soc_dcs)
     let spkg = json_i64_or_null(s.soc_package)
     let gpu = json_percent_or_null(s.gpu_x10)
+    let gpu_rend = json_percent_or_null(s.gpu_renderer_x10)
+    let gpu_tiler = json_percent_or_null(s.gpu_tiler_x10)
+    let gpu_mem = json_i64_or_null(s.gpu_mem_in_use)
+    let l1 = json_x100_or_null(s.load_1m_x100)
+    let l5 = json_x100_or_null(s.load_5m_x100)
+    let l15 = json_x100_or_null(s.load_15m_x100)
     let smart_model = json_str_or_null(s.smart_model)
     let smart_ok = if s.smart_status_ok < 0 { "null" } else if s.smart_status_ok == 1 { "true" } else { "false" }
     let smart_cw = json_i64_or_null(s.smart_critical_warning)
@@ -624,7 +667,7 @@ fn snapshot_json(s: Snapshot) -> str {
     let smart_temp = json_percent_or_null(s.smart_temp_c_x10)
     let smart_cycles = json_i64_or_null(s.smart_power_cycles)
     let smart_hours = json_i64_or_null(s.smart_power_on_hours)
-    "{\"logical_cpus\":${s.cpus},\"uptime_seconds\":${s.uptime},\"cpu_percent\":$cpu,\"cpu_p_percent\":$cpu_p,\"cpu_e_percent\":$cpu_e,\"cpu_cores\":$cpu_cores,\"gpu_percent\":$gpu,\"memory_total_bytes\":${s.total_memory},\"memory_used_bytes\":$used,\"memory_app_bytes\":$app,\"memory_wired_bytes\":$wired,\"memory_compressed_bytes\":$compressed,\"memory_cache_bytes\":$cache,\"memory_free_bytes\":$free,\"network_down_bps\":$net_d,\"network_up_bps\":$net_u,\"network_session_down_bytes\":$net_sd,\"network_session_up_bytes\":$net_su,\"ethernet\":{\"interface\":$eth_n,\"ipv4\":$eth_i,\"down_bps\":$eth_d,\"up_bps\":$eth_u},\"wifi\":{\"interface\":$wifi_n,\"ipv4\":$wifi_i,\"down_bps\":$wifi_d,\"up_bps\":$wifi_u},\"disk_read_bps\":$disk_r,\"disk_write_bps\":$disk_w,\"disk_session_read_bytes\":$disk_sr,\"disk_session_write_bytes\":$disk_sw,\"root_statvfs_total_bytes\":$root_t,\"root_statvfs_used_bytes\":$root_u,\"root_statvfs_available_bytes\":$root_a,\"temperature_c\":{\"cpu_p\":$tp,\"cpu_e\":$te,\"gpu\":$tg,\"soc_die\":$tsoc,\"pmu2_die\":$tpmu2,\"ssd\":$tssd},\"fan_rpm\":$fan,\"fan_max_rpm\":$fan_max,\"power_mw\":{\"system\":$psys,\"adapter\":$padapt},\"soc_power_mw\":{\"package\":$spkg,\"cpu\":$scpu,\"gpu\":$sgpu,\"ane\":$sane,\"dram\":$sdram,\"dcs\":$sdcs},\"smart\":{\"model\":$smart_model,\"status_ok\":$smart_ok,\"critical_warning\":$smart_cw,\"percentage_used\":$smart_used,\"wear_remaining_percent\":$smart_wear,\"available_spare_percent\":$smart_spare,\"available_spare_threshold_percent\":$smart_threshold,\"media_errors\":$smart_errors,\"written_tb_x100\":$smart_written,\"read_tb_x100\":$smart_read,\"temperature_c\":$smart_temp,\"power_cycles\":$smart_cycles,\"power_on_hours\":$smart_hours}}
+    "{\"logical_cpus\":${s.cpus},\"uptime_seconds\":${s.uptime},\"load_average\":[$l1,$l5,$l15],\"cpu_percent\":$cpu,\"cpu_p_percent\":$cpu_p,\"cpu_e_percent\":$cpu_e,\"cpu_cores\":$cpu_cores,\"gpu_percent\":$gpu,\"gpu_renderer_percent\":$gpu_rend,\"gpu_tiler_percent\":$gpu_tiler,\"gpu_memory_in_use_bytes\":$gpu_mem,\"memory_total_bytes\":${s.total_memory},\"memory_used_bytes\":$used,\"memory_app_bytes\":$app,\"memory_wired_bytes\":$wired,\"memory_compressed_bytes\":$compressed,\"memory_cache_bytes\":$cache,\"memory_free_bytes\":$free,\"network_down_bps\":$net_d,\"network_up_bps\":$net_u,\"network_session_down_bytes\":$net_sd,\"network_session_up_bytes\":$net_su,\"ethernet\":{\"interface\":$eth_n,\"ipv4\":$eth_i,\"down_bps\":$eth_d,\"up_bps\":$eth_u},\"wifi\":{\"interface\":$wifi_n,\"ipv4\":$wifi_i,\"down_bps\":$wifi_d,\"up_bps\":$wifi_u},\"disk_read_bps\":$disk_r,\"disk_write_bps\":$disk_w,\"disk_session_read_bytes\":$disk_sr,\"disk_session_write_bytes\":$disk_sw,\"root_statvfs_total_bytes\":$root_t,\"root_statvfs_used_bytes\":$root_u,\"root_statvfs_available_bytes\":$root_a,\"temperature_c\":{\"cpu_p\":$tp,\"cpu_e\":$te,\"gpu\":$tg,\"soc_die\":$tsoc,\"pmu2_die\":$tpmu2,\"ssd\":$tssd},\"fan_rpm\":$fan,\"fan_max_rpm\":$fan_max,\"power_mw\":{\"system\":$psys,\"adapter\":$padapt},\"soc_power_mw\":{\"package\":$spkg,\"cpu\":$scpu,\"gpu\":$sgpu,\"ane\":$sane,\"dram\":$sdram,\"dcs\":$sdcs},\"smart\":{\"model\":$smart_model,\"status_ok\":$smart_ok,\"critical_warning\":$smart_cw,\"percentage_used\":$smart_used,\"wear_remaining_percent\":$smart_wear,\"available_spare_percent\":$smart_spare,\"available_spare_threshold_percent\":$smart_threshold,\"media_errors\":$smart_errors,\"written_tb_x100\":$smart_written,\"read_tb_x100\":$smart_read,\"temperature_c\":$smart_temp,\"power_cycles\":$smart_cycles,\"power_on_hours\":$smart_hours}}
 "
 }
 
@@ -632,6 +675,7 @@ fn snapshot_json(s: Snapshot) -> str {
 /// `mode`: 0 full, 1 no-net, 2 no-disk, 3 min (CPU+mem), 4 no-thermal, 5 no-gpu/smart.
 pub fn sample_live(mode: i64, force_thermal: bool) -> Snapshot needs { Sampler } {
     let _ = Sampler.check_wake()
+    let _ = Sampler.loadavg_refresh()
     let cpu_x10 = Sampler.cpu_percent_x10()
     let raw_pcts: Vec<i64> = Vec.filled<i64>(MAX_CORES, -1)
     let raw_kinds: Vec<u8> = Vec.filled<u8>(MAX_CORES, CORE_UNKNOWN)
@@ -654,6 +698,9 @@ pub fn sample_live(mode: i64, force_thermal: bool) -> Snapshot needs { Sampler }
     Snapshot {
         cpus: Sampler.logical_cpus(),
         uptime: Sampler.uptime_seconds(),
+        load_1m_x100: Sampler.load_1m_x100(),
+        load_5m_x100: Sampler.load_5m_x100(),
+        load_15m_x100: Sampler.load_15m_x100(),
         total_memory: Sampler.total_memory_bytes(),
         cpu_x10: cpu_percent_x10_from_deltas(cpu_x10, 1000),
         p_cores: Sampler.cpu_p_count(),
@@ -708,6 +755,9 @@ pub fn sample_live(mode: i64, force_thermal: bool) -> Snapshot needs { Sampler }
         soc_dcs: valid_watts_mw(Sampler.soc_dcs_mw()),
         soc_package: valid_watts_mw(Sampler.soc_package_mw()),
         gpu_x10: valid_gpu_percent_x10(Sampler.gpu_percent_x10()),
+        gpu_renderer_x10: valid_gpu_percent_x10(Sampler.gpu_renderer_x10()),
+        gpu_tiler_x10: valid_gpu_percent_x10(Sampler.gpu_tiler_x10()),
+        gpu_mem_in_use: Sampler.gpu_mem_in_use_bytes(),
         smart_model: sampler_text(4),
         smart_status_ok: Sampler.smart_status_ok(),
         smart_critical_warning: Sampler.smart_critical_warning(),
@@ -725,11 +775,11 @@ pub fn sample_live(mode: i64, force_thermal: bool) -> Snapshot needs { Sampler }
 }
 
 pub fn version_text() -> str {
-    "blood-monitor 0.0.1 (Blood 0.0.22)\n"
+    "blood-monitor 0.0.22 (Blood 0.0.22)\n"
 }
 
 pub fn help_text() -> str {
-    "blood-monitor - monitor sistem CLI/TUI untuk Mac mini M4\n\nPenggunaan: blood-monitor [opsi]\n\nTanpa opsi: buka TUI (keluar dengan q / Q / Ctrl-C).\n\nOpsi:\n  --snapshot          snapshot teks satu kali, lalu keluar\n  --json              snapshot JSON satu kali, lalu keluar\n  --interval <1..10>  interval refresh TUI dalam detik (default 2)\n  --tui               TUI penuh (sama seperti tanpa opsi)\n  --diag              tampilkan footer diagnostik di TUI\n  --help, -h          tampilkan bantuan ini\n  --version, -V       tampilkan versi\n\nMode diagnostik TUI (isolasi sampler):\n  --tui-no-net        tanpa refresh network\n  --tui-no-disk       tanpa refresh disk/SMART\n  --tui-min           CPU + memory saja\n  --tui-no-thermal    tanpa refresh suhu/power\n  --tui-no-gpu        tanpa refresh GPU/SMART\n\nLingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n"
+    "blood-monitor - monitor sistem CLI/TUI untuk Mac mini M4\n\nPenggunaan: blood-monitor [opsi]\n\nTanpa opsi: buka TUI (q/Q/Ctrl-C keluar, Space/p pause, +/- ubah interval).\n\nOpsi:\n  --snapshot          snapshot teks satu kali, lalu keluar\n  --json              snapshot JSON satu kali, lalu keluar\n  --interval <1..10>  interval refresh TUI dalam detik (default 2)\n  --tui               TUI penuh (sama seperti tanpa opsi)\n  --diag              tampilkan footer diagnostik di TUI\n  --help, -h          tampilkan bantuan ini\n  --version, -V       tampilkan versi\n\nMode diagnostik TUI (isolasi sampler):\n  --tui-no-net        tanpa refresh network\n  --tui-no-disk       tanpa refresh disk/SMART\n  --tui-min           CPU + memory saja\n  --tui-no-thermal    tanpa refresh suhu/power\n  --tui-no-gpu        tanpa refresh GPU/SMART\n\nLingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n"
 }
 
 /// Parse an `--interval` value (integer 1..=10 seconds); -1 when invalid.
@@ -856,27 +906,41 @@ test "cli args" {
     assert parse_interval_s("0") == -1
     assert parse_interval_s("11") == -1
     assert parse_interval_s("abc") == -1
-    assert version_text().contains("blood-monitor 0.0.1")
+    assert version_text().contains("blood-monitor 0.0.22")
     assert help_text().contains("--snapshot")
     assert help_text().contains("--interval")
     assert help_text().contains("--tui-no-gpu")
 }
 
-test "per-core E/P snapshot text and json" {
+test "per-core E/P, loadavg, and gpu detail snapshot text and json" {
+    assert format_x100(-1) == "--"
+    assert format_x100(5) == "0.05"
+    assert format_x100(176) == "1.76"
+    assert format_loadavg(-1, -1, -1) == "--"
+    assert format_loadavg(176, 160, 146) == "1.76 1.60 1.46"
     let snap = Snapshot {
-        cpus: 4, uptime: 60, total_memory: 17179869184, cpu_x10: 250,
+        cpus: 4, uptime: 60, load_1m_x100: 176, load_5m_x100: 160, load_15m_x100: 146,
+        total_memory: 17179869184, cpu_x10: 250,
         p_cores: 2, e_cores: 2, cpu_p_x10: 350, cpu_e_x10: 150,
         core_pcts: [100, 200, 300, 400],
         core_kinds: [CORE_E, CORE_E, CORE_P, CORE_P],
+        gpu_x10: 87, gpu_renderer_x10: 62, gpu_tiler_x10: 21,
+        gpu_mem_in_use: 157286400,
     }
     let txt = snapshot_text(snap)
+    assert txt.contains("load_average: 1.76 1.60 1.46")
     assert txt.contains("cpu_clusters: P(2) 35.0%  E(2) 15.0%")
     assert txt.contains("cpu_cores: E0 10.0% E1 20.0% P2 30.0% P3 40.0%")
+    assert txt.contains("gpu_detail: renderer 6.2% tiler 2.1% memory 150.0 MiB")
     let js = snapshot_json(snap)
+    assert js.contains("\"load_average\":[1.76,1.60,1.46]")
     assert js.contains("\"cpu_p_percent\":35.0")
     assert js.contains("\"cpu_e_percent\":15.0")
     assert js.contains("{\"id\":0,\"kind\":\"E\",\"percent\":10.0}")
     assert js.contains("{\"id\":3,\"kind\":\"P\",\"percent\":40.0}")
+    assert js.contains("\"gpu_renderer_percent\":6.2")
+    assert js.contains("\"gpu_tiler_percent\":2.1")
+    assert js.contains("\"gpu_memory_in_use_bytes\":157286400")
 }
 
 test "formatter" {
