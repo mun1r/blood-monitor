@@ -1,0 +1,13 @@
+m4-monitor
+Copyright (c) 2026 mun1r
+Licensed under the MIT License; see LICENSE.
+
+The C sampler in native/sampler.c is a trimmed derivative of the
+blood-monitor sampler (same author), which reuses metric definitions
+verified for MiniMonitor on a Mac mini M4. The earlier AppleCLPC/macmon
+SoC-breakdown code was removed in this rewrite; no macmon code or report
+IDs remain.
+
+Third-party Rust dependencies (crossterm, cc, and their transitive
+dependencies) are licensed by their respective authors; see Cargo.lock
+for the exact versions used.
