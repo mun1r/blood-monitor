@@ -1,6 +1,17 @@
-//! One-panel TUI: CPU, GPU, RAM, disk I/O, network, overall Power.
-//! Nothing else. Restrained Tokyo Night colours; NO_COLOR or TERM=dumb
-//! switches to plain ASCII.
+//! Responsive one-panel TUI: CPU, GPU, RAM, disk I/O, network, overall
+//! Power. Nothing else. Tokyo Night colours, one identity colour per
+//! component; NO_COLOR or TERM=dumb switches to plain ASCII.
+//!
+//! Breakpoints (width, with height deciding breathing room):
+//! - wide (>= 110): two balanced columns, SYSTEM left, DISK / NETWORK /
+//!   POWER right, using the terminal width instead of a small centred box;
+//! - medium (72..=109): one column that stretches with the terminal;
+//! - narrow (< 72): stacked compact rows, still a fixed label/value grid.
+//!
+//! Every group has a muted header (SYSTEM, DISK, NETWORK, POWER) and the
+//! same vertical rhythm. Disk rows are Read/Write and network rows are
+//! Download/Upload under their headers, never bare R/W or Net. Values are
+//! bold and right-aligned on one edge per column; units are muted.
 
 use std::io::{self, IsTerminal, Write};
 use std::time::{Duration, Instant};
@@ -43,17 +54,8 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(segments: Vec<(String, Role)>) -> Self {
-        Line {
-            segments: segments
-                .into_iter()
-                .map(|(text, role)| Segment {
-                    text,
-                    role,
-                    bold: false,
-                })
-                .collect(),
-        }
+    fn new(segments: Vec<Segment>) -> Self {
+        Line { segments }
     }
 
     #[cfg(test)]
@@ -62,26 +64,28 @@ impl Line {
     }
 }
 
-fn seg(text: impl Into<String>, role: Role) -> (String, Role) {
-    (text.into(), role)
-}
-
-impl Line {
-    fn bold_last(mut self) -> Self {
-        if let Some(last) = self.segments.last_mut() {
-            last.bold = true;
-        }
-        self
+fn seg(text: impl Into<String>, role: Role) -> Segment {
+    Segment {
+        text: text.into(),
+        role,
+        bold: false,
     }
 }
 
-fn right_align(text: &str, width: usize) -> String {
-    let pad = width.saturating_sub(display_width(text));
-    format!("{}{text}", " ".repeat(pad))
+fn seg_bold(text: impl Into<String>, role: Role) -> Segment {
+    Segment {
+        text: text.into(),
+        role,
+        bold: true,
+    }
 }
 
 fn display_width(text: &str) -> usize {
     text.chars().count()
+}
+
+fn line_width(line: &Line) -> usize {
+    line.segments.iter().map(|s| display_width(&s.text)).sum()
 }
 
 fn pad_to(text: &str, width: usize) -> String {
@@ -92,56 +96,125 @@ fn pad_to(text: &str, width: usize) -> String {
     out
 }
 
-fn bar_line(
+fn pad_line(mut line: Line, width: usize) -> Line {
+    let used = line_width(&line);
+    if used < width {
+        line.segments
+            .push(seg(" ".repeat(width - used), Role::Text));
+    }
+    line
+}
+
+/// A value right-aligned in `width`: the number bold, the unit muted, so
+/// the eye lands on the digits. Unavailable stays a muted `--`.
+fn value_segments(value: &str, width: usize) -> Vec<Segment> {
+    let pad = width.saturating_sub(display_width(value));
+    let mut segments = vec![seg(" ".repeat(pad), Role::Text)];
+    if value == "--" {
+        segments.push(seg_bold(value.to_string(), Role::Muted));
+    } else if let Some(number) = value.strip_suffix('%') {
+        segments.push(seg_bold(number.to_string(), Role::Text));
+        segments.push(seg("%".to_string(), Role::Muted));
+    } else if let Some(space) = value.find(' ') {
+        let (number, unit) = value.split_at(space);
+        segments.push(seg_bold(number.to_string(), Role::Text));
+        segments.push(seg(unit.to_string(), Role::Muted));
+    } else {
+        segments.push(seg_bold(value.to_string(), Role::Text));
+    }
+    segments
+}
+
+/// Muted group header with a quiet rule filling the column: `DISK ─────`.
+fn group_header(name: &str, width: usize, ascii: bool) -> Line {
+    let rule = if ascii { "-" } else { "─" };
+    let used = display_width(name) + 1;
+    Line::new(vec![
+        seg_bold(name.to_string(), Role::Muted),
+        seg(" ".to_string(), Role::Text),
+        seg(rule.repeat(width.saturating_sub(used)), Role::Border),
+    ])
+}
+
+/// One SYSTEM metric. Spacious: label and value on one line, a full-width
+/// bar beneath. Compact: label, bar, and value share one line.
+fn metric_block(
     label: &str,
     fraction: Option<f64>,
     value: String,
-    bar_width: usize,
-    value_width: usize,
+    col: usize,
     ascii: bool,
     role: Role,
-) -> Line {
-    let (filled, track) = bar(fraction, bar_width, ascii);
-    Line::new(vec![
-        seg(pad_to(label, 6), role),
-        seg(filled, role),
-        seg(track, Role::Muted),
-        seg("  ", Role::Text),
-        seg(right_align(&value, value_width), Role::Text),
-    ])
-    .bold_last()
+    spacious: bool,
+) -> Vec<Line> {
+    if spacious {
+        let (filled, track) = bar(fraction, col, ascii);
+        let mut head = vec![seg_bold(label.to_string(), role)];
+        head.extend(value_segments(
+            &value,
+            col.saturating_sub(display_width(label)),
+        ));
+        vec![
+            Line::new(head),
+            Line::new(vec![seg(filled, role), seg(track, Role::Muted)]),
+        ]
+    } else {
+        let value_width = if col >= 48 { 18 } else { 13 };
+        let bar_width = col.saturating_sub(6 + 2 + value_width).max(6);
+        let (filled, track) = bar(fraction, bar_width, ascii);
+        let mut segments = vec![
+            seg_bold(pad_to(label, 6), role),
+            seg(filled, role),
+            seg(track, Role::Muted),
+            seg("  ".to_string(), Role::Text),
+        ];
+        segments.extend(value_segments(&value, value_width));
+        vec![Line::new(segments)]
+    }
 }
 
-/// One labelled value whose right edge lands in the shared value column.
-/// Disk/Net get one row per direction so R/W and down/up sublabels form
-/// their own vertical column instead of two values floating on one line.
-fn value_line(
-    label: &str,
-    sublabel: &str,
-    value: String,
-    inner: usize,
-    value_width: usize,
-    role: Role,
-) -> Line {
-    let head = format!("{}{sublabel}", pad_to(label, 6));
-    let gap = inner
-        .saturating_sub(display_width(&head) + value_width)
-        .max(1);
-    Line::new(vec![
-        seg(pad_to(label, 6), role),
-        seg(sublabel.to_string(), Role::Muted),
-        seg(" ".repeat(gap), Role::Text),
-        seg(right_align(&value, value_width), Role::Text),
-    ])
-    .bold_last()
+/// One I/O or Power row: indented label, value on the column's right edge.
+/// `arrow` (download/upload) carries the component colour; the word stays
+/// neutral so the row reads as a word first, a symbol second.
+fn value_row(label: &str, arrow: Option<&str>, value: String, col: usize, role: Role) -> Line {
+    // The label word always starts in the same column; the arrow sits in
+    // the gutter before it, and rows without an arrow leave it blank.
+    let mut segments = vec![seg("  ".to_string(), Role::Text)];
+    let mut used = 2;
+    if let Some(arrow) = arrow {
+        segments.push(seg_bold(arrow.to_string(), role));
+        segments.push(seg(" ".to_string(), Role::Text));
+    } else {
+        segments.push(seg("  ".to_string(), Role::Text));
+    }
+    used += 2;
+    segments.push(seg(label.to_string(), Role::Text));
+    used += display_width(label);
+    segments.extend(value_segments(&value, col.saturating_sub(used)));
+    Line::new(segments)
+}
+
+fn join_sections(sections: Vec<Vec<Line>>, gap: usize) -> Vec<Line> {
+    let mut out = Vec::new();
+    for (index, section) in sections.into_iter().enumerate() {
+        if index > 0 {
+            out.extend((0..gap).map(|_| Line::default()));
+        }
+        out.extend(section);
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Breakpoint {
+    Wide,
+    Medium,
+    Narrow,
 }
 
 /// Render the panel as styled lines. Pure: terminal size and mode are
-/// inputs, so layout/unavailable states are unit-testable.
-///
-/// Geometry: a neutral rounded border, panel capped at 60 columns, and
-/// every value right-aligned in one shared column so Disk, Net, and
-/// Power read down a single edge.
+/// inputs, so every breakpoint is unit-testable. Resize simply re-renders
+/// at the new size.
 pub fn render_lines(
     snapshot: &Snapshot,
     interval_s: u64,
@@ -151,12 +224,30 @@ pub fn render_lines(
     ascii: bool,
 ) -> Vec<Line> {
     let width = (width as usize).max(20);
-    let panel = width.min(60);
+    let height = (height as usize).max(8);
+    let breakpoint = if width >= 110 {
+        Breakpoint::Wide
+    } else if width >= 72 {
+        Breakpoint::Medium
+    } else {
+        Breakpoint::Narrow
+    };
+    // The panel uses the terminal: a small margin, a generous cap.
+    let panel = match breakpoint {
+        Breakpoint::Wide => (width - 4).min(144),
+        Breakpoint::Medium => (width - 4).min(100),
+        Breakpoint::Narrow => width - 2,
+    }
+    .max(20)
+    .min(width);
     let inner = panel.saturating_sub(4).max(16);
-    let wide = inner >= 48;
-    let value_width = if wide { 18 } else { 13 };
-    let bar_width = inner.saturating_sub(6 + 2 + value_width).max(6);
-    let compact = height <= 13;
+    let (col_left, col_right) = match breakpoint {
+        Breakpoint::Wide => {
+            let left = (inner - 3) / 2;
+            (left, inner - 3 - left)
+        }
+        _ => (inner, inner),
+    };
 
     let (tl, tr, bl, br, horiz, vert) = if ascii {
         ("+", "+", "+", "+", "-", "|")
@@ -170,25 +261,12 @@ pub fn render_lines(
         )])
     };
     let frame = |content: Line| {
-        let used: usize = content
-            .segments
-            .iter()
-            .map(|s| display_width(&s.text))
-            .sum();
-        let border_seg = |text: String| Segment {
-            text,
-            role: Role::Border,
-            bold: false,
-        };
-        let mut segments = vec![border_seg(format!("{vert} "))];
+        let content = pad_line(content, inner);
+        let mut segments = vec![seg(format!("{vert} "), Role::Border)];
         segments.extend(content.segments);
-        segments.push(border_seg(format!(
-            "{} {vert}",
-            " ".repeat(inner.saturating_sub(used))
-        )));
+        segments.push(seg(format!(" {vert}"), Role::Border));
         Line { segments }
     };
-    let blank = || frame(Line::default());
 
     let dot = if ascii { "*" } else { "●" };
     let right = if paused {
@@ -205,88 +283,119 @@ pub fn render_lines(
             dot.to_string(),
             if paused { Role::Power } else { Role::Live },
         ),
-        seg(" M4 Monitor".to_string(), Role::Text),
+        seg_bold(" M4 Monitor".to_string(), Role::Text),
         seg(" ".repeat(gap), Role::Text),
         seg(right, Role::Muted),
     ]);
 
-    let cpu = bar_line(
-        "CPU",
-        snapshot.cpu_percent_x10.map(|v| v as f64 / 1000.0),
-        format_percent_x10(snapshot.cpu_percent_x10),
-        bar_width,
-        value_width,
-        ascii,
-        Role::Cpu,
-    );
-    let gpu = bar_line(
-        "GPU",
-        snapshot.gpu_percent_x10.map(|v| v as f64 / 1000.0),
-        format_percent_x10(snapshot.gpu_percent_x10),
-        bar_width,
-        value_width,
-        ascii,
-        Role::Gpu,
-    );
-    let ram_value = if wide {
+    let ram_value = if col_left >= 48 {
         format_ram(snapshot)
     } else {
         format_ram(snapshot).replace(" GiB / ", "/")
     };
-    let ram = bar_line(
-        "RAM",
-        snapshot.ram_fraction(),
-        ram_value,
-        bar_width,
-        value_width,
-        ascii,
-        Role::Ram,
-    );
-
     let (down, up) = if ascii { ("v", "^") } else { ("↓", "↑") };
-    let io_lines = vec![
-        value_line(
-            "Disk",
-            "R",
-            format_rate(snapshot.disk_read_bps),
-            inner,
-            value_width,
-            Role::Io,
-        ),
-        value_line(
-            "",
-            "W",
-            format_rate(snapshot.disk_write_bps),
-            inner,
-            value_width,
-            Role::Io,
-        ),
-        value_line(
-            "Net",
-            down,
-            format_rate(snapshot.network_down_bps),
-            inner,
-            value_width,
-            Role::Io,
-        ),
-        value_line(
-            "",
-            up,
-            format_rate(snapshot.network_up_bps),
-            inner,
-            value_width,
-            Role::Io,
-        ),
-    ];
 
-    let power = value_line(
-        "Power",
-        "",
-        format_power_mw(snapshot.power_mw),
-        inner,
-        value_width,
-        Role::Power,
-    );
+    // Sections are built per spacing candidate; the first candidate whose
+    // panel fits the terminal height wins, so tall terminals breathe and
+    // short ones tighten instead of clipping.
+    let build = |spacious: bool, gap: usize| -> Vec<Line> {
+        let metrics = vec![
+            metric_block(
+                "CPU",
+                snapshot.cpu_percent_x10.map(|v| v as f64 / 1000.0),
+                format_percent_x10(snapshot.cpu_percent_x10),
+                col_left,
+                ascii,
+                Role::Cpu,
+                spacious,
+            ),
+            metric_block(
+                "GPU",
+                snapshot.gpu_percent_x10.map(|v| v as f64 / 1000.0),
+                format_percent_x10(snapshot.gpu_percent_x10),
+                col_left,
+                ascii,
+                Role::Gpu,
+                spacious,
+            ),
+            metric_block(
+                "RAM",
+                snapshot.ram_fraction(),
+                ram_value.clone(),
+                col_left,
+                ascii,
+                Role::Ram,
+                spacious,
+            ),
+        ];
+        let mut system = vec![group_header("SYSTEM", col_left, ascii)];
+        system.extend(join_sections(metrics, if spacious { gap } else { 0 }));
+
+        let disk = vec![
+            group_header("DISK", col_right, ascii),
+            value_row(
+                "Read",
+                None,
+                format_rate(snapshot.disk_read_bps),
+                col_right,
+                Role::Io,
+            ),
+            value_row(
+                "Write",
+                None,
+                format_rate(snapshot.disk_write_bps),
+                col_right,
+                Role::Io,
+            ),
+        ];
+        let network = vec![
+            group_header("NETWORK", col_right, ascii),
+            value_row(
+                "Download",
+                Some(down),
+                format_rate(snapshot.network_down_bps),
+                col_right,
+                Role::Io,
+            ),
+            value_row(
+                "Upload",
+                Some(up),
+                format_rate(snapshot.network_up_bps),
+                col_right,
+                Role::Io,
+            ),
+        ];
+        let power = vec![
+            group_header("POWER", col_right, ascii),
+            value_row(
+                "Overall",
+                None,
+                format_power_mw(snapshot.power_mw),
+                col_right,
+                Role::Power,
+            ),
+        ];
+
+        if breakpoint == Breakpoint::Wide {
+            let left = system;
+            let right = join_sections(vec![disk, network, power], gap);
+            let rows = left.len().max(right.len());
+            let divider = format!(" {vert} ");
+            (0..rows)
+                .map(|row| {
+                    let mut segments =
+                        pad_line(left.get(row).cloned().unwrap_or_default(), col_left).segments;
+                    segments.push(seg(divider.clone(), Role::Border));
+                    segments.extend(
+                        pad_line(right.get(row).cloned().unwrap_or_default(), col_right).segments,
+                    );
+                    Line::new(segments)
+                })
+                .collect()
+        } else {
+            join_sections(vec![system, disk, network, power], gap)
+        }
+    };
 
     let sep = if ascii { " - " } else { " · " };
     let pause_hint = if paused { "resume" } else { "pause" };
@@ -297,18 +406,41 @@ pub fn render_lines(
     };
     let footer = Line::new(vec![seg(footer_text, Role::Muted)]);
 
+    // Spacious blocks first (wide/medium), then compact; within each, the
+    // widest group gap that still fits the height.
+    let spacious_allowed = breakpoint != Breakpoint::Narrow;
+    // One blank row between groups is the rhythm; taller terminals get
+    // their breathing room from the header/footer blanks and from the
+    // panel centring vertically, not from stretching groups apart.
+    let candidates: &[(bool, usize)] = if spacious_allowed {
+        &[(true, 1), (true, 0), (false, 1), (false, 0)]
+    } else {
+        &[(false, 1), (false, 0)]
+    };
+    let mut content = build(false, 0);
+    for &(spacious, gap) in candidates {
+        let candidate = build(spacious, gap);
+        // border + header + footer + border, plus a blank under the
+        // header and above the footer when there is room for both.
+        if candidate.len() + 6 <= height {
+            content = candidate;
+            break;
+        }
+        if candidate.len() + 4 <= height {
+            content = candidate;
+            break;
+        }
+        content = candidate;
+    }
+    let breathing = content.len() + 6 <= height;
+
     let mut lines = vec![border_line(tl, tr), frame(header)];
-    if !compact {
-        lines.push(blank());
+    if breathing {
+        lines.push(frame(Line::default()));
     }
-    lines.extend([cpu, gpu, ram].into_iter().map(frame));
-    if !compact {
-        lines.push(blank());
-    }
-    lines.extend(io_lines.into_iter().map(frame));
-    lines.push(frame(power));
-    if !compact {
-        lines.push(blank());
+    lines.extend(content.into_iter().map(frame));
+    if breathing {
+        lines.push(frame(Line::default()));
     }
     lines.push(frame(footer));
     lines.push(border_line(bl, br));
@@ -452,16 +584,7 @@ fn draw(
 ) -> io::Result<()> {
     let (width, height) = size().unwrap_or((80, 24));
     let lines = render_lines(snapshot, interval_s, paused, width, height, ascii);
-    let panel_width = lines
-        .iter()
-        .map(|l| {
-            l.segments
-                .iter()
-                .map(|s| display_width(&s.text))
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0);
+    let panel_width = lines.iter().map(line_width).max().unwrap_or(0);
     let x_offset = (width as usize).saturating_sub(panel_width) / 2;
     let y_offset = (height as usize).saturating_sub(lines.len()) / 2;
     stdout.queue(Clear(ClearType::All))?;
@@ -588,79 +711,146 @@ mod tests {
         lines.iter().map(|l| l.plain()).collect()
     }
 
-    #[test]
-    fn approved_layout() {
-        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 80, 24, false));
-        // Neutral rounded border, panel capped at 60 columns.
-        assert!(lines[0].starts_with('╭') && lines[0].ends_with('╮'));
-        assert_eq!(lines[0].chars().count(), 60);
-        assert!(lines.last().unwrap().starts_with('╰'));
-        assert!(lines[1].contains("● M4 Monitor"));
-        assert!(lines[1].contains("2s"));
-        // Every value ends in the same right-hand column.
-        let value_rows = [3usize, 4, 5, 7, 8, 9, 10, 11];
-        for row in value_rows {
-            assert_eq!(
-                lines[row].chars().count(),
-                60,
-                "row {row} not full panel width: {:?}",
-                lines[row]
-            );
-            assert!(lines[row].ends_with(" │"), "row {row}: {:?}", lines[row]);
+    fn assert_group_labels(all: &str) {
+        for label in [
+            "SYSTEM", "DISK", "Read", "Write", "NETWORK", "Download", "Upload", "POWER", "Overall",
+        ] {
+            assert!(all.contains(label), "missing {label}");
         }
-        assert!(lines[3].contains("CPU") && lines[3].contains("12.3% │"));
-        assert!(lines[4].contains("GPU") && lines[4].contains("14.0% │"));
-        assert!(lines[5].contains("RAM") && lines[5].contains("9.3 GiB / 16.0 GiB │"));
-        // Disk/Net: one direction per row, sublabels in one column.
-        assert!(lines[7].contains("Disk  R") && lines[7].contains("2.0 MiB/s │"));
-        assert!(lines[8].contains("W") && lines[8].contains("1.0 MiB/s │"));
-        assert!(lines[9].contains("Net   ↓") && lines[9].contains("1.0 MiB/s │"));
-        assert!(lines[10].contains("↑") && lines[10].contains("128.0 KiB/s │"));
-        let sublabel_col = |row: usize, ch: char| lines[row].chars().position(|c| c == ch).unwrap();
-        assert_eq!(sublabel_col(7, 'R'), sublabel_col(8, 'W'));
-        assert_eq!(sublabel_col(7, 'R'), sublabel_col(9, '↓'));
-        assert_eq!(sublabel_col(7, 'R'), sublabel_col(10, '↑'));
-        assert!(lines[11].contains("Power") && lines[11].contains("3.70 W │"));
-        assert!(lines[13].contains("q quit"));
-        let all = lines.join("\n");
-        for forbidden in ["NPU", "ANE", "SMART", "fan", "load", "tick"] {
+        // The rejected shorthand never comes back.
+        assert!(!all.contains("Net "), "bare Net label");
+        assert!(!all.contains("Disk  R"), "bare R label");
+        for forbidden in ["NPU", "ANE", "SMART", "fan", "load average", "tick"] {
             assert!(!all.contains(forbidden), "unexpected {forbidden}");
         }
-        // Bar track is the quiet rule, not the dotted block.
-        assert!(all.contains('─') && !all.contains('░'));
+    }
+
+    #[test]
+    fn wide_two_columns_120x30() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 30, false));
+        // Panel uses the terminal: 120 - 4 margin, not a 60-column box.
+        assert_eq!(lines[0].chars().count(), 116);
+        assert!(lines.len() <= 30);
+        for line in &lines {
+            assert_eq!(line.chars().count(), 116, "ragged row: {line:?}");
+        }
+        let all = lines.join("\n");
+        assert_group_labels(&all);
+        // SYSTEM and DISK headers share a row: two balanced columns.
+        let header_row = lines.iter().find(|l| l.contains("SYSTEM")).unwrap();
+        assert!(header_row.contains("DISK"), "{header_row:?}");
+        assert!(header_row.contains('│'));
+        // CPU value and Disk Read share a row, each on its column's
+        // right edge; Download/Upload carry their arrows.
+        let cpu_row = lines.iter().find(|l| l.contains("CPU")).unwrap();
+        assert!(cpu_row.contains("12.3%"), "{cpu_row:?}");
+        assert!(cpu_row.contains("Read"), "{cpu_row:?}");
+        assert!(cpu_row.ends_with("2.0 MiB/s │"), "{cpu_row:?}");
+        assert!(all.contains("↓ Download"));
+        assert!(all.contains("↑ Upload"));
+        assert!(all.contains("128.0 KiB/s │"));
+        assert!(all.contains("3.70 W │"));
+        assert!(all.contains("9.3 GiB / 16.0 GiB"));
+        // Sublabels form one vertical column in the right half.
+        let col_of = |needle: &str| {
+            let line = lines.iter().find(|l| l.contains(needle)).unwrap();
+            let byte = line.find(needle).unwrap();
+            line[..byte].chars().count()
+        };
+        assert_eq!(col_of("Read"), col_of("Write"));
+        assert_eq!(col_of("Download"), col_of("Read"));
+        assert_eq!(col_of("Upload"), col_of("Read"));
+    }
+
+    #[test]
+    fn medium_one_column_90x24() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 90, 24, false));
+        assert_eq!(lines[0].chars().count(), 86);
+        assert!(lines.len() <= 24, "{} lines", lines.len());
+        let all = lines.join("\n");
+        assert_group_labels(&all);
+        // One column: no divider, only the two border strokes per row.
+        for line in &lines[1..lines.len() - 1] {
+            assert_eq!(line.matches('│').count(), 2, "{line:?}");
+        }
+        // Spacious: label/value line, then a bar spanning the column.
+        let cpu = lines.iter().position(|l| l.contains("CPU")).unwrap();
+        assert!(lines[cpu].contains("12.3% │"));
+        let bar_row = &lines[cpu + 1];
+        assert!(bar_row.contains('█') && bar_row.contains('─'));
+        assert_eq!(bar_row.chars().count(), 86);
+        assert!(all.contains("↓ Download") && all.contains("1.0 MiB/s │"));
+    }
+
+    #[test]
+    fn narrow_stacked_60x20_and_40x16() {
+        for (width, height) in [(60u16, 20u16), (40, 16)] {
+            let lines = plain(&render_lines(
+                &sample_snapshot(),
+                2,
+                false,
+                width,
+                height,
+                false,
+            ));
+            assert!(
+                lines.len() <= height as usize,
+                "{width}x{height}: {} lines",
+                lines.len()
+            );
+            for line in &lines {
+                assert!(
+                    line.chars().count() <= width as usize,
+                    "{width}x{height} too wide: {line:?}"
+                );
+                assert!(line.ends_with('│') || line.ends_with('╮') || line.ends_with('╯'));
+            }
+            let all = lines.join("\n");
+            assert_group_labels(&all);
+            // Nothing truncates: every value reaches the right edge.
+            for value in ["12.3% │", "2.0 MiB/s │", "128.0 KiB/s │", "3.70 W │"] {
+                assert!(all.contains(value), "{width}x{height} missing {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_wide_still_fits() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, false, 120, 14, false));
+        assert!(lines.len() <= 14, "{} lines", lines.len());
+        assert_group_labels(&lines.join("\n"));
+    }
+
+    #[test]
+    fn ascii_fallback() {
+        let lines = plain(&render_lines(&sample_snapshot(), 2, true, 90, 24, true));
+        let all = lines.join("\n");
+        assert!(all.is_ascii());
+        assert!(all.starts_with('+'));
+        assert!(all.contains("* M4 Monitor"));
+        assert!(all.contains("paused - 2s"));
+        assert!(all.contains("DISK -"));
+        assert!(all.contains("v Download"));
+        assert!(all.contains("^ Upload"));
+        assert_group_labels(&all);
     }
 
     #[test]
     fn unavailable_is_dashes_not_zero() {
-        let lines = plain(&render_lines(&Snapshot::default(), 2, false, 80, 24, false));
+        let lines = plain(&render_lines(
+            &Snapshot::default(),
+            2,
+            false,
+            120,
+            30,
+            false,
+        ));
         let all = lines.join("\n");
         assert!(all.contains("CPU"));
         assert!(all.contains("--"));
         assert!(!all.contains("0.0%"));
         assert!(!all.contains("0 B/s"));
         assert!(!all.contains("0.00 W"));
-    }
-
-    #[test]
-    fn narrow_and_ascii_layout() {
-        let lines = plain(&render_lines(&sample_snapshot(), 2, true, 36, 24, true));
-        let all = lines.join("\n");
-        assert!(all.starts_with('+'));
-        assert!(all.contains("* M4 Monitor"));
-        assert!(all.contains("paused - 2s"));
-        assert!(all.contains("Disk  R"));
-        assert!(all.contains("2.0 MiB/s |"));
-        assert!(all.contains("W"));
-        assert!(all.contains("1.0 MiB/s |"));
-        assert!(all.contains("Net   v"));
-        assert!(all.contains("^"));
-        assert!(all.contains("128.0 KiB/s |"));
-        assert!(all.contains("Power") && all.contains("3.70 W |"));
-        assert!(all.is_ascii());
-        // Nothing truncates at this width: every row fits the panel.
-        for line in &lines {
-            assert!(line.chars().count() <= 36, "too wide: {line:?}");
-        }
     }
 
     #[test]

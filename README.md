@@ -4,19 +4,31 @@ A compact terminal system monitor for a Mac mini M4, written in Rust with a
 small trimmed C sampler behind FFI. One version, one panel, six metrics:
 
 ```text
-● M4 Monitor                                 2s
-
-CPU   ███░░░░░░░░░░░░░░░░░░░░░    12.3%
-GPU   ████░░░░░░░░░░░░░░░░░░░░    14.0%
-RAM   ██████████████░░░░░░░░░░    9.3 GiB / 16.0 GiB
-
-Disk  R 2.0 MiB/s         W 1.0 MiB/s
-Net   ↓ 1.0 MiB/s         ↑ 128.0 KiB/s
-
-Power                         3.70 W
-
-q quit · space pause · +/- 2s
+╭──────────────────────────────────────────────────────────╮
+│ ● M4 Monitor                                          2s │
+│ SYSTEM ───────────────────────────────────────────────── │
+│ CPU                                                12.3% │
+│ ██████▋───────────────────────────────────────────────── │
+│ GPU                                                14.0% │
+│ ███████▌──────────────────────────────────────────────── │
+│ RAM                                   9.3 GiB / 16.0 GiB │
+│ ███████████████████████████████▍──────────────────────── │
+│ DISK ─────────────────────────────────────────────────── │
+│     Read                                       2.0 MiB/s │
+│     Write                                      1.0 MiB/s │
+│ NETWORK ──────────────────────────────────────────────── │
+│   ↓ Download                                   1.0 MiB/s │
+│   ↑ Upload                                   128.0 KiB/s │
+│ POWER ────────────────────────────────────────────────── │
+│     Overall                                       3.70 W │
+│ q quit · space pause · +/- interval                      │
+╰──────────────────────────────────────────────────────────╯
 ```
+
+The layout is responsive: wide terminals (>= 110 columns) get two
+balanced columns (SYSTEM beside DISK / NETWORK / POWER), medium
+terminals stretch one column with the window, and narrow terminals
+stack compact rows without truncating values. Resizing re-layouts live.
 
 No NPU row: there is no verified NPU utilization percentage on this
 machine, and an ANE wattage substitute would not be the same metric.
@@ -66,11 +78,11 @@ the previous `blood-monitor`, if still installed) at the same interval:
    display rounding.
 2. CPU load (`yes > /dev/null` in another terminal): CPU rises together.
 3. GPU load (a graphics-heavy window/animation): GPU rises together.
-4. A large download/upload: Net ↓/↑ in the same order. Small momentary
+4. A large download/upload: Download/Upload in the same order. Small momentary
    differences are sampling-moment variation, not definition drift.
-5. A large file copy: Disk R/W in the same order.
+5. A large file copy: Disk Read/Write in the same order.
 6. Pause with Space for >15 s, resume: first tick shows `--` for
-   CPU/Disk/Net, next tick shows real rates (no spike).
+   CPU/Disk/Network, next tick shows real rates (no spike).
 7. Sleep/wake: same `--` first tick, then recovery without restarting.
 
 ## Install
