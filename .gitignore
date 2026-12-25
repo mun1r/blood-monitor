@@ -1,6 +1,2 @@
-.blood/
-probe/.blood/
-probe/blood-monitor
-probe/probe-bin
-*.o
+/target
 .DS_Store
