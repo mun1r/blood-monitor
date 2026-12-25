@@ -106,12 +106,6 @@ priv fn storage_hex(permille: i64) -> u32 {
     INK_DISK
 }
 
-priv fn load_hex(permille: i64, base: u32) -> u32 {
-    // CPU/GPU/Memory keep identity color at any load; amber/red are
-    // reserved for storage, thermal, SMART, and abnormal states.
-    base
-}
-
 priv fn temp_hex(x10: i64) -> u32 {
     if x10 >= 850 { return INK_RED }
     if x10 >= 700 { return INK_AMBER }
@@ -319,7 +313,7 @@ priv fn bar_line(s: view State, mut v: tui.View<Msg>, label: str, permille: i64,
 }
 
 priv fn core_pct_short(x10: i64) -> str {
-    if x10 < 0 { return "--" }
+    if x10 < 0 { return "  --" }
     let pct = (x10 + 5) / 10
     pad_left("${pct}%", 4)
 }
@@ -333,11 +327,11 @@ priv fn paint_core_pair(s: view State, mut v: tui.View<Msg>, left: u64, right: u
         if left < n {
             let lk: u8 = if left < s.snap.core_kinds.len() { s.snap.core_kinds[left] } else { CORE_UNKNOWN }
             let lp: i64 = s.snap.core_pcts[left]
-            let lhex: u32 = load_hex(lp, core_cell_hex(lk))
+            let lhex: u32 = core_cell_hex(lk)
             let ltag: str = if left < 10 { "${core_kind_tag(lk)}${left} " } else { "${core_kind_tag(lk)}${left}" }
             let lf = bar_filled(lp, bar_w, s.ascii)
             let le = bar_empty(lp, bar_w, s.ascii)
-            v.span("$ltag ", sty(s.color, core_cell_hex(lk), true))
+            v.span("$ltag ", sty(s.color, lhex, true))
             if lf != "" { v.span(lf, sty(s.color, lhex, false)) }
             if le != "" { v.span(le, track_sty(s.color)) }
             v.span(" ${core_pct_short(lp)}", sty(s.color, lhex, false))
@@ -345,11 +339,11 @@ priv fn paint_core_pair(s: view State, mut v: tui.View<Msg>, left: u64, right: u
         if right < n {
             let rk: u8 = if right < s.snap.core_kinds.len() { s.snap.core_kinds[right] } else { CORE_UNKNOWN }
             let rp: i64 = s.snap.core_pcts[right]
-            let rhex: u32 = load_hex(rp, core_cell_hex(rk))
+            let rhex: u32 = core_cell_hex(rk)
             let rtag: str = if right < 10 { "${core_kind_tag(rk)}${right} " } else { "${core_kind_tag(rk)}${right}" }
             let rf = bar_filled(rp, bar_w, s.ascii)
             let re = bar_empty(rp, bar_w, s.ascii)
-            v.span("  $rtag ", sty(s.color, core_cell_hex(rk), true))
+            v.span("  $rtag ", sty(s.color, rhex, true))
             if rf != "" { v.span(rf, sty(s.color, rhex, false)) }
             if re != "" { v.span(re, track_sty(s.color)) }
             v.span(" ${core_pct_short(rp)}", sty(s.color, rhex, false))
@@ -364,11 +358,10 @@ priv fn paint_core_strip(s: view State, mut v: tui.View<Msg>, start: u64, end: u
             let k: u8 = if i < s.snap.core_kinds.len() { s.snap.core_kinds[i] } else { CORE_UNKNOWN }
             let p: i64 = s.snap.core_pcts[i]
             let hex: u32 = core_cell_hex(k)
-            let phex: u32 = load_hex(p, hex)
             v.span("${core_kind_tag(k)}${i}", sty(s.color, hex, true))
             v.span(":", dim_sty(s))
             if p >= 750 {
-                v.span(core_pct_short(p), sty(s.color, phex, true))
+                v.span(core_pct_short(p), sty(s.color, hex, true))
             } else {
                 v.span(core_pct_short(p), val_sty(s))
             }
@@ -378,11 +371,14 @@ priv fn paint_core_strip(s: view State, mut v: tui.View<Msg>, start: u64, end: u
 
 priv fn spark_row(s: view State, mut v: tui.View<Msg>, history: str, hex: u32, inner_w: i64, tag: str) {
     let label = "${s.interval_s}m$tag "
-    let avail = inner_w - 6
+    let interval_w: i64 = if s.interval_s >= 10 { 2 } else { 1 }
+    let tag_disp: i64 = if tag == "" { 0 } else { 2 }
+    let label_disp = interval_w + 1 + tag_disp + 1
+    let avail = inner_w - label_disp - 1
     let spark_w = if avail > 4 { avail } else { 4 }
     let spark = spark_block(history, spark_w, s.ascii)
     // Right-align: baseline fills the not-yet-sampled left side so
-    // "now" always sits at the right edge.
+    // "now" always sits at the right edge across every panel.
     let have = history.len().to_i64()
     let missing = if have < spark_w { spark_w - have } else { 0 }
     let baseline = ""
@@ -407,7 +403,7 @@ priv fn group_cpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: boo
             "$cpu  (${s.snap.cpus} logical)"
         }
         let bar_w = if inner_w > 28 { inner_w - 28 } else { 8 }
-        bar_line(s, mut v, "", s.snap.cpu_x10, load_hex(s.snap.cpu_x10, INK_CPU), suffix, bar_w)
+        bar_line(s, mut v, "", s.snap.cpu_x10, INK_CPU, suffix, bar_w)
         let n = s.snap.core_pcts.len()
         if detailed && n > 0 {
             if tall {
@@ -451,7 +447,7 @@ priv fn group_gpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: boo
         } else {
             if inner_w > 22 { inner_w - 22 } else { 8 }
         }
-        bar_line(s, mut v, "", s.snap.gpu_x10, load_hex(s.snap.gpu_x10, INK_GPU), suffix, bar_w)
+        bar_line(s, mut v, "", s.snap.gpu_x10, INK_GPU, suffix, bar_w)
         if detailed {
             spark_row(s, mut v, s.gpu_history, INK_GPU, inner_w, "")
         }
@@ -463,16 +459,17 @@ priv fn group_memory(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: 
         let used = format_bytes(s.snap.mem_used)
         let total = format_bytes(s.snap.total_memory)
         let mem_pm = permille_of(s.snap.mem_used, s.snap.total_memory)
-        bar_line(s, mut v, "", mem_pm, load_hex(mem_pm, INK_MEM), "$used / $total", inner_w - 22)
+        bar_line(s, mut v, "", mem_pm, INK_MEM, "$used / $total", inner_w - 22)
         let app = format_bytes(s.snap.mem_app)
         let wired = format_bytes(s.snap.mem_wired)
         let compressed = format_bytes(s.snap.mem_compressed)
+        let comp_lbl = if inner_w < 48 { "  comp " } else { "  compressed " }
         v.rich() { mut v =>
             v.span("app ", dim_sty(s))
             v.span(app, val_sty(s))
             v.span("  wired ", dim_sty(s))
             v.span(wired, val_sty(s))
-            v.span("  compressed ", dim_sty(s))
+            v.span(comp_lbl, dim_sty(s))
             v.span(compressed, val_sty(s))
         }
         if detailed {
@@ -488,26 +485,46 @@ priv fn group_memory(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: 
     v.end(move g)
 }
 
-priv fn paint_iface_row(s: view State, mut v: tui.View<Msg>, label: str, name: str, ip: str, down: i64, up: i64) {
+priv fn paint_iface_row(s: view State, mut v: tui.View<Msg>, label: str, name: str, ip: str, down: i64, up: i64, inner_w: i64) {
     let dn_sym = if s.ascii { "v" } else { "↓" }
     let up_sym = if s.ascii { "^" } else { "↑" }
     if name == "" {
         v.rich() { mut v =>
-            v.span("$label ", dim_sty(s))
+            v.span(pad_right(label, 6), dim_sty(s))
             v.span("--", dim_sty(s))
         }
         return
     }
     let ip_text = if ip == "" { "--" } else { ip }
-    let d = pad_left(format_rate(down), 10)
-    let u = pad_left(format_rate(up), 10)
-    v.rich() { mut v =>
-        v.span(pad_right(label, 6), dim_sty(s))
-        v.span("${pad_right(name, 4)} ${pad_right(ip_text, 15)}", val_sty(s))
-        v.span(" $dn_sym ", dim_sty(s))
-        v.span(d, val_sty(s))
-        v.span("  $up_sym ", dim_sty(s))
-        v.span(u, val_sty(s))
+    let d_raw = format_rate(down)
+    let u_raw = format_rate(up)
+    if inner_w >= 56 {
+        v.rich() { mut v =>
+            v.span(pad_right(label, 6), dim_sty(s))
+            v.span("${pad_right(name, 4)} ${pad_right(ip_text, 15)}", val_sty(s))
+            v.span(" $dn_sym ", dim_sty(s))
+            v.span(pad_left(d_raw, 10), val_sty(s))
+            v.span("  $up_sym ", dim_sty(s))
+            v.span(pad_left(u_raw, 10), val_sty(s))
+        }
+    } else if inner_w >= 48 {
+        v.rich() { mut v =>
+            v.span(pad_right(label, 6), dim_sty(s))
+            v.span("${pad_right(name, 4)} $ip_text", val_sty(s))
+            v.span(" $dn_sym ", dim_sty(s))
+            v.span(d_raw, val_sty(s))
+            v.span(" $up_sym ", dim_sty(s))
+            v.span(u_raw, val_sty(s))
+        }
+    } else {
+        v.rich() { mut v =>
+            v.span("$label ", dim_sty(s))
+            v.span("$name $ip_text", val_sty(s))
+            v.span(" $dn_sym", dim_sty(s))
+            v.span(d_raw, val_sty(s))
+            v.span(" $up_sym", dim_sty(s))
+            v.span(u_raw, val_sty(s))
+        }
     }
 }
 
@@ -538,8 +555,8 @@ priv fn group_network(s: view State, mut v: tui.View<Msg>, wide: bool, detailed:
         }
         // Short labels keep name + IPv4 + both rates inside the
         // column; "ethernet" pushed the up rate off the edge.
-        paint_iface_row(s, mut v, "Eth", s.snap.eth_name, s.snap.eth_ip, s.snap.eth_down, s.snap.eth_up)
-        paint_iface_row(s, mut v, "Wi-Fi", s.snap.wifi_name, s.snap.wifi_ip, s.snap.wifi_down, s.snap.wifi_up)
+        paint_iface_row(s, mut v, "Eth", s.snap.eth_name, s.snap.eth_ip, s.snap.eth_down, s.snap.eth_up, inner_w)
+        paint_iface_row(s, mut v, "Wi-Fi", s.snap.wifi_name, s.snap.wifi_ip, s.snap.wifi_down, s.snap.wifi_up, inner_w)
     v.end(move g)
 }
 
@@ -684,7 +701,8 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
     let eff_w = if width > 140 { 140 } else { width }
     let raw_pad = 1 + (width - eff_w) / 2
     let side_pad = if raw_pad > 60 { 60 } else { raw_pad }
-    let col_w = if wide { (eff_w - 4) / 2 - 4 } else { eff_w - 4 }
+    let content_w = width - side_pad * 2
+    let col_w = if wide { (content_w - 2) / 2 - 4 } else { content_w - 2 }
     let inner_w = if col_w > 30 { col_w } else { 30 }
     let up = uptime_str(s.snap.uptime)
     let load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100)
@@ -697,11 +715,12 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
         } else {
             "load $load${separator}up $up${separator}${s.interval_s}s"
         }
-        // Byte length over-counts the unicode separators by 2 each;
-        // correct so the metadata lands flush right.
-        let meta_disp = meta.len().to_i64() - if s.ascii { 0 } else { 3 }
+        // Each unicode separator " · " is 4 bytes (3 display cols), so
+        // subtract 1 per separator (3 in wide, 2 in narrow).
+        let sep_extra = if s.ascii { 0 } else if wide { 3 } else { 2 }
+        let meta_disp = meta.len().to_i64() - sep_extra
         let left_disp = 15 + if s.paused { 9 } else { 0 }
-        let head_gap = eff_w - 2 - left_disp - meta_disp
+        let head_gap = content_w - left_disp - meta_disp
         v.rich() { mut v =>
             v.span("$dot ", sty(s.color, dot_hex, true))
             v.span("Blood Monitor", sty(s.color, INK_CPU, true))
@@ -717,7 +736,7 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
         }
         if wide {
             v.row(tui.Box { width: tui.Sizing.Fill, gap: 2 }) { mut v =>
-                v.col(tui.Box { width: tui.Sizing.Fill, gap: if detailed && !tall && height >= 30 { 2 } else { 1 } }) { mut v =>
+                v.col(tui.Box { width: tui.Sizing.Fill, gap: 1 }) { mut v =>
                     group_cpu(s, mut v, wide, detailed, tall, inner_w)
                     group_gpu(s, mut v, wide, detailed, inner_w)
                     group_memory(s, mut v, wide, detailed, inner_w)
@@ -747,7 +766,7 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
         let pause_hint = if s.paused { "resume" } else { "pause" }
         let foot_right = if s.paused { "paused" } else { "refresh ${s.interval_s}s" }
         let foot_left_disp = 30 + pause_hint.len().to_i64()
-        let foot_gap = eff_w - 2 - foot_left_disp - foot_right.len().to_i64()
+        let foot_gap = content_w - foot_left_disp - foot_right.len().to_i64()
         v.rich() { mut v =>
             v.span("q", sty(s.color, INK_KEY, true))
             v.span(" quit${separator}", dim_sty(s))
@@ -1087,4 +1106,24 @@ test "tui diag footer only with flag, ascii fallback" {
     assert app.contains("diag mode 0: net 0ms disk 0ms therm 34ms gpu 1ms smart 5ms classify x2 ip x12 wake 0 skipped 0")
     assert app.contains("48.1 C")
     assert app.contains("load 1.76 1.60 1.46 | uptime 1d 1h 1m | refresh 2s")
+}
+
+test "tui min-wide 100x32, interval 10, and ultra-wide 160x36 have zero truncation" {
+    let state = fixture_state()
+    state.interval_s = 10
+    let full = "..............................................................."[0..60].clone()
+    state.history = full.clone()
+    state.gpu_history = full.clone()
+    state.net_history = full.clone()
+    state.power_history = full
+    let min_wide = tui.TestApp.new<Msg>(100, 32)
+    min_wide.draw { mut v => draw_tui(state, mut v) }
+    assert min_wide.contains("10m ↓")
+    assert min_wide.contains("Eth en0 192.168.1.10")
+    assert min_wide.contains("…") == false
+    let ultra = tui.TestApp.new<Msg>(160, 36)
+    ultra.draw { mut v => draw_tui(state, mut v) }
+    assert ultra.contains("Eth   en0  192.168.1.10")
+    assert ultra.contains("refresh 10s")
+    assert ultra.contains("…") == false
 }
