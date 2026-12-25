@@ -123,9 +123,8 @@ cargo test --locked
 cargo build --locked --release
 ```
 
-CI runs the same checks on the `xcode-27` macOS arm64 runner. CI proves
-compilation and tests on that runner; it cannot prove sensor values on a
-Mac mini M4.
+Run these on the target Mac before merging; checks on another machine
+prove compilation and tests there, not sensor values on a Mac mini M4.
 
 ## License
 
