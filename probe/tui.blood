@@ -28,19 +28,24 @@ struct State {
     last_refresh_ms: i64 = 0
 }
 
-// Identity colours, consistent across groups. Storage stays teal while
-// normal; amber/red are threshold warnings only (>=75% / >=90% used),
-// matching MiniMonitor. NO_COLOR (caps Mono) turns every ink default.
-const INK_CPU: u32 = 0x5aa2ff
-const INK_ECORE: u32 = 0x38bdf8
-const INK_MEM: u32 = 0xb07fe8
-const INK_NET: u32 = 0x3ecf8e
-const INK_DISK: u32 = 0x2bb3a3
-const INK_THERM: u32 = 0xff9f43
-const INK_POWER: u32 = 0xffd166
-const INK_GPU: u32 = 0xff6b9d
-const INK_AMBER: u32 = 0xffb020
-const INK_RED: u32 = 0xff5252
+// Curated dark-terminal palette (Tokyo Night harmony).
+// Panel borders stay neutral slate so accents focus on data, bars, and sparklines.
+// Threshold warnings (amber >=75% / >=70C, red >=90% / >=85C) stand out cleanly.
+const INK_BORDER: u32 = 0x45475a
+const INK_TRACK: u32 = 0x3b3f52
+const INK_KEY: u32 = 0xc0caf5
+const INK_LIVE: u32 = 0x9ece6a
+const INK_CPU: u32 = 0x7aa2f7
+const INK_ECORE: u32 = 0x7dcfff
+const INK_MEM: u32 = 0xbb9af7
+const INK_NET: u32 = 0x9ece6a
+const INK_NET_UP: u32 = 0x73daca
+const INK_DISK: u32 = 0x2ac3de
+const INK_THERM: u32 = 0xff9e64
+const INK_POWER: u32 = 0xe0af68
+const INK_GPU: u32 = 0xf48fb1
+const INK_AMBER: u32 = 0xe0af68
+const INK_RED: u32 = 0xf7768e
 
 priv fn sty(color: bool, hex: u32, bold: bool) -> tui.Style {
     tui.Style {
@@ -50,6 +55,16 @@ priv fn sty(color: bool, hex: u32, bold: bool) -> tui.Style {
 }
 
 priv fn dim_sty() -> tui.Style { tui.Style { dim: true } }
+
+priv fn track_sty(color: bool) -> tui.Style {
+    if color {
+        tui.Style { foreground: tui.Color.hex(INK_TRACK) }
+    } else {
+        tui.Style { dim: true }
+    }
+}
+
+priv fn val_sty() -> tui.Style { tui.Style {} }
 
 /// Two columns only when each column stays readable; below that the
 /// groups stack in one column so no important value is cut.
@@ -84,25 +99,90 @@ priv fn storage_hex(permille: i64) -> u32 {
     INK_DISK
 }
 
-/// Proportional bar of exactly `width` cells. Unavailable (permille<0)
-/// renders an empty track; the value next to it stays an honest --.
-pub fn bar_str(permille: i64, width: i64, ascii: bool) -> str {
-    let w = if width < 1 { 1 } else { width }
-    let filled = if permille < 0 {
-        0
-    } else if permille > 1000 {
-        w
-    } else {
-        (permille * w + 500) / 1000
-    }
+priv fn load_hex(permille: i64, base: u32) -> u32 {
+    if permille >= 900 { return INK_RED }
+    if permille >= 750 { return INK_AMBER }
+    base
+}
+
+priv fn temp_hex(x10: i64) -> u32 {
+    if x10 >= 850 { return INK_RED }
+    if x10 >= 700 { return INK_AMBER }
+    INK_THERM
+}
+
+priv fn pad_left(text: str, width: i64) -> str {
+    let n = text.len().to_i64()
+    if n >= width { return text.clone() }
     let out = ""
     let i: i64 = 0
-    while i < w {
-        if i < filled {
-            out.push(if ascii { "#" } else { "█" })
-        } else {
-            out.push(if ascii { "-" } else { "░" })
+    while i < width - n {
+        out.push(" ")
+        i += 1
+    }
+    out.push(text)
+    out
+}
+
+priv fn eighth_block(rem: i64) -> str {
+    if rem == 1 { return "▏" }
+    if rem == 2 { return "▎" }
+    if rem == 3 { return "▍" }
+    if rem == 4 { return "▌" }
+    if rem == 5 { return "▋" }
+    if rem == 6 { return "▊" }
+    if rem == 7 { return "▉" }
+    ""
+}
+
+/// Split proportional bar into (filled, empty) segments of total width `width`.
+/// Unicode mode uses eighth-blocks (8x finer resolution); ASCII uses `#`/`-`.
+pub fn bar_filled(permille: i64, width: i64, ascii: bool) -> str {
+    let w = if width < 1 { 1 } else { width }
+    if permille <= 0 { return "" }
+    if ascii {
+        let filled = if permille > 1000 { w } else { (permille * w + 500) / 1000 }
+        let out = ""
+        let i: i64 = 0
+        while i < filled {
+            out.push("#")
+            i += 1
         }
+        return out
+    }
+    let total_units = w * 8
+    let raw = if permille >= 1000 { total_units } else { (permille * total_units + 500) / 1000 }
+    let units = if raw == 0 { 1 } else { raw }
+    let full = units / 8
+    let rem = units % 8
+    let out = ""
+    let i: i64 = 0
+    while i < full {
+        out.push("█")
+        i += 1
+    }
+    if rem > 0 { out.push(eighth_block(rem)) }
+    out
+}
+
+pub fn bar_empty(permille: i64, width: i64, ascii: bool) -> str {
+    let w = if width < 1 { 1 } else { width }
+    let used = if permille <= 0 {
+        0
+    } else if ascii {
+        if permille > 1000 { w } else { (permille * w + 500) / 1000 }
+    } else {
+        let total_units = w * 8
+        let raw = if permille >= 1000 { total_units } else { (permille * total_units + 500) / 1000 }
+        let units = if raw == 0 { 1 } else { raw }
+        let full = units / 8
+        if units % 8 > 0 { full + 1 } else { full }
+    }
+    let rem = if w > used { w - used } else { 0 }
+    let out = ""
+    let i: i64 = 0
+    while i < rem {
+        out.push(if ascii { "-" } else { "░" })
         i += 1
     }
     out
@@ -168,7 +248,7 @@ priv fn sep(s: view State) -> str {
     if s.ascii { " | " } else { " · " }
 }
 
-/// One group panel: rounded border in wide layout, plain stack when
+/// One group panel: rounded neutral border in wide layout, plain stack when
 /// narrow/short so the groups themselves always fit. Caller must
 /// v.end(move g) after drawing the group lines.
 priv fn panel_open_note(s: view State, mut v: tui.View<Msg>, title: str, note: str, hex: u32, wide: bool) -> tui.Group {
@@ -183,7 +263,7 @@ priv fn panel_open_note(s: view State, mut v: tui.View<Msg>, title: str, note: s
         width: tui.Sizing.Fill,
         padding: tui.Insets.xy(1, 0),
         border: border,
-        border_color: if s.color { tui.Color.hex(hex) } else { tui.Color.default() },
+        border_color: if s.color { tui.Color.hex(INK_BORDER) } else { tui.Color.default() },
     })
     if note == "" {
         v.text(title, .{ foreground: sty(s.color, hex, true).foreground, bold: true })
@@ -201,16 +281,14 @@ priv fn panel_open(s: view State, mut v: tui.View<Msg>, title: str, hex: u32, wi
 }
 
 priv fn bar_line(s: view State, mut v: tui.View<Msg>, label: str, permille: i64, hex: u32, value: str, bar_w: i64) {
-    let bar = bar_str(permille, bar_w, s.ascii)
+    let filled = bar_filled(permille, bar_w, s.ascii)
+    let empty = bar_empty(permille, bar_w, s.ascii)
     v.rich() { mut v =>
-        v.span(label, dim_sty())
-        v.span(bar, sty(s.color, hex, false))
+        if label != "" { v.span(label, dim_sty()) }
+        if filled != "" { v.span(filled, sty(s.color, hex, false)) }
+        if empty != "" { v.span(empty, track_sty(s.color)) }
         v.span(" $value", sty(s.color, hex, true))
     }
-}
-
-priv fn kv_line(mut v: tui.View<Msg>, text: str) {
-    v.text(text, .{})
 }
 
 priv fn core_pct_short(x10: i64) -> str {
@@ -228,19 +306,25 @@ priv fn paint_core_pair(s: view State, mut v: tui.View<Msg>, left: u64, right: u
         if left < n {
             let lk: u8 = if left < s.snap.core_kinds.len() { s.snap.core_kinds[left] } else { CORE_UNKNOWN }
             let lp: i64 = s.snap.core_pcts[left]
-            let lhex: u32 = core_cell_hex(lk)
+            let lhex: u32 = load_hex(lp, core_cell_hex(lk))
             let ltag: str = if left < 10 { "${core_kind_tag(lk)}${left} " } else { "${core_kind_tag(lk)}${left}" }
-            v.span("$ltag ", sty(s.color, lhex, true))
-            v.span(bar_str(lp, bar_w, s.ascii), sty(s.color, lhex, false))
+            let lf = bar_filled(lp, bar_w, s.ascii)
+            let le = bar_empty(lp, bar_w, s.ascii)
+            v.span("$ltag ", sty(s.color, core_cell_hex(lk), true))
+            if lf != "" { v.span(lf, sty(s.color, lhex, false)) }
+            if le != "" { v.span(le, track_sty(s.color)) }
             v.span(" ${core_pct_short(lp)}", sty(s.color, lhex, false))
         }
         if right < n {
             let rk: u8 = if right < s.snap.core_kinds.len() { s.snap.core_kinds[right] } else { CORE_UNKNOWN }
             let rp: i64 = s.snap.core_pcts[right]
-            let rhex: u32 = core_cell_hex(rk)
+            let rhex: u32 = load_hex(rp, core_cell_hex(rk))
             let rtag: str = if right < 10 { "${core_kind_tag(rk)}${right} " } else { "${core_kind_tag(rk)}${right}" }
-            v.span("  $rtag ", sty(s.color, rhex, true))
-            v.span(bar_str(rp, bar_w, s.ascii), sty(s.color, rhex, false))
+            let rf = bar_filled(rp, bar_w, s.ascii)
+            let re = bar_empty(rp, bar_w, s.ascii)
+            v.span("  $rtag ", sty(s.color, core_cell_hex(rk), true))
+            if rf != "" { v.span(rf, sty(s.color, rhex, false)) }
+            if re != "" { v.span(re, track_sty(s.color)) }
             v.span(" ${core_pct_short(rp)}", sty(s.color, rhex, false))
         }
     }
@@ -253,8 +337,14 @@ priv fn paint_core_strip(s: view State, mut v: tui.View<Msg>, start: u64, end: u
             let k: u8 = if i < s.snap.core_kinds.len() { s.snap.core_kinds[i] } else { CORE_UNKNOWN }
             let p: i64 = s.snap.core_pcts[i]
             let hex: u32 = core_cell_hex(k)
+            let phex: u32 = load_hex(p, hex)
             v.span("${core_kind_tag(k)}${i}", sty(s.color, hex, true))
-            v.span(":${core_pct_short(p)}", dim_sty())
+            v.span(":", dim_sty())
+            if p >= 750 {
+                v.span(core_pct_short(p), sty(s.color, phex, true))
+            } else {
+                v.span(core_pct_short(p), val_sty())
+            }
         }
     }
 }
@@ -272,14 +362,14 @@ priv fn spark_row(s: view State, mut v: tui.View<Msg>, history: str, hex: u32, i
 
 priv fn group_cpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bool, tall: bool, inner_w: i64) {
     let g = panel_open(s, mut v, "CPU", INK_CPU, wide)
-        let cpu = format_percent_x10(s.snap.cpu_x10)
+        let cpu = pad_left(format_percent_x10(s.snap.cpu_x10), 5)
         let suffix = if s.snap.p_cores > 0 || s.snap.e_cores > 0 {
             "$cpu  P:${format_percent_x10(s.snap.cpu_p_x10)} E:${format_percent_x10(s.snap.cpu_e_x10)}"
         } else {
             "$cpu  (${s.snap.cpus} logical)"
         }
         let bar_w = if inner_w > 28 { inner_w - 28 } else { 8 }
-        bar_line(s, mut v, "", s.snap.cpu_x10, INK_CPU, suffix, bar_w)
+        bar_line(s, mut v, "", s.snap.cpu_x10, load_hex(s.snap.cpu_x10, INK_CPU), suffix, bar_w)
         let n = s.snap.core_pcts.len()
         if detailed && n > 0 {
             if tall {
@@ -311,7 +401,7 @@ priv fn group_gpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: boo
         ""
     }
     let g = panel_open_note(s, mut v, "GPU", note, INK_GPU, wide)
-        let gpu = format_percent_x10(s.snap.gpu_x10)
+        let gpu = pad_left(format_percent_x10(s.snap.gpu_x10), 5)
         let has_rt = s.snap.gpu_renderer_x10 >= 0 || s.snap.gpu_tiler_x10 >= 0
         let suffix = if has_rt {
             "$gpu  R:${format_percent_x10(s.snap.gpu_renderer_x10)} T:${format_percent_x10(s.snap.gpu_tiler_x10)}"
@@ -323,7 +413,7 @@ priv fn group_gpu(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: boo
         } else {
             if inner_w > 22 { inner_w - 22 } else { 8 }
         }
-        bar_line(s, mut v, "", s.snap.gpu_x10, INK_GPU, suffix, bar_w)
+        bar_line(s, mut v, "", s.snap.gpu_x10, load_hex(s.snap.gpu_x10, INK_GPU), suffix, bar_w)
         if detailed {
             spark_row(s, mut v, s.gpu_history, INK_GPU, inner_w)
         }
@@ -334,49 +424,84 @@ priv fn group_memory(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: 
     let g = panel_open(s, mut v, "Memory", INK_MEM, wide)
         let used = format_bytes(s.snap.mem_used)
         let total = format_bytes(s.snap.total_memory)
-        bar_line(s, mut v, "", permille_of(s.snap.mem_used, s.snap.total_memory), INK_MEM, "$used / $total", inner_w - 22)
+        let mem_pm = permille_of(s.snap.mem_used, s.snap.total_memory)
+        bar_line(s, mut v, "", mem_pm, load_hex(mem_pm, INK_MEM), "$used / $total", inner_w - 22)
         let app = format_bytes(s.snap.mem_app)
         let wired = format_bytes(s.snap.mem_wired)
         let compressed = format_bytes(s.snap.mem_compressed)
-        kv_line(mut v, "app $app  wired $wired  compressed $compressed")
+        v.rich() { mut v =>
+            v.span("app ", dim_sty())
+            v.span(app, val_sty())
+            v.span("  wired ", dim_sty())
+            v.span(wired, val_sty())
+            v.span("  compressed ", dim_sty())
+            v.span(compressed, val_sty())
+        }
         if detailed {
             let cache = format_bytes(s.snap.mem_cache)
             let free = format_bytes(s.snap.mem_free)
-            kv_line(mut v, "cache $cache  free $free")
+            v.rich() { mut v =>
+                v.span("cache ", dim_sty())
+                v.span(cache, val_sty())
+                v.span("  free ", dim_sty())
+                v.span(free, val_sty())
+            }
         }
     v.end(move g)
 }
 
-priv fn iface_text(label: str, name: str, ip: str, down: i64, up: i64) -> str {
-    if name == "" { return "$label --" }
+priv fn paint_iface_row(s: view State, mut v: tui.View<Msg>, label: str, name: str, ip: str, down: i64, up: i64) {
+    let dn_sym = if s.ascii { "v" } else { "↓" }
+    let up_sym = if s.ascii { "^" } else { "↑" }
+    if name == "" {
+        v.rich() { mut v =>
+            v.span("$label ", dim_sty())
+            v.span("--", dim_sty())
+        }
+        return
+    }
     let ip_text = if ip == "" { "--" } else { ip }
     let d = format_rate(down)
     let u = format_rate(up)
-    "$label $name $ip_text  down $d  up $u"
+    v.rich() { mut v =>
+        v.span("$label ", dim_sty())
+        v.span("$name $ip_text", val_sty())
+        v.span("  $dn_sym ", dim_sty())
+        v.span(d, sty(s.color, INK_NET, false))
+        v.span("  $up_sym ", dim_sty())
+        v.span(u, sty(s.color, INK_NET_UP, false))
+    }
 }
 
 priv fn group_network(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bool, inner_w: i64) {
     let g = panel_open(s, mut v, "Network", INK_NET, wide)
+        let dn_sym = if s.ascii { "v" } else { "↓" }
+        let up_sym = if s.ascii { "^" } else { "↑" }
         let d = format_rate(s.snap.net_down)
         let u = format_rate(s.snap.net_up)
         let sd = format_bytes(s.snap.net_sess_down)
         let su = format_bytes(s.snap.net_sess_up)
         v.rich() { mut v =>
-            v.span("down ", dim_sty())
+            v.span("$dn_sym ", sty(s.color, INK_NET, false))
             v.span(d, sty(s.color, INK_NET, true))
-            v.span("  up ", dim_sty())
-            v.span(u, sty(s.color, INK_NET, true))
+            v.span("  $up_sym ", sty(s.color, INK_NET_UP, false))
+            v.span(u, sty(s.color, INK_NET_UP, true))
         }
         // Session totals get their own line: appended to the rates
         // line they were truncated once both grew past a few MiB.
-        kv_line(mut v, "session down $sd  up $su")
+        v.rich() { mut v =>
+            v.span("session $dn_sym ", dim_sty())
+            v.span(sd, val_sty())
+            v.span("  $up_sym ", dim_sty())
+            v.span(su, val_sty())
+        }
         if detailed {
             spark_row(s, mut v, s.net_history, INK_NET, inner_w)
         }
         // Short labels keep name + IPv4 + both rates inside the
         // column; "ethernet" pushed the up rate off the edge.
-        kv_line(mut v, iface_text("eth ", s.snap.eth_name, s.snap.eth_ip, s.snap.eth_down, s.snap.eth_up))
-        kv_line(mut v, iface_text("wifi", s.snap.wifi_name, s.snap.wifi_ip, s.snap.wifi_down, s.snap.wifi_up))
+        paint_iface_row(s, mut v, "eth ", s.snap.eth_name, s.snap.eth_ip, s.snap.eth_down, s.snap.eth_up)
+        paint_iface_row(s, mut v, "wifi", s.snap.wifi_name, s.snap.wifi_ip, s.snap.wifi_down, s.snap.wifi_up)
     v.end(move g)
 }
 
@@ -397,14 +522,20 @@ priv fn group_disk(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bo
         let root_t = format_bytes(s.snap.root_total)
         bar_line(s, mut v, "root ", root_permille, storage_hex(root_permille), "$root_u / $root_t", inner_w - 27)
         let root_a = format_bytes(s.snap.root_avail)
-        kv_line(mut v, "session $sr / $sw  avail $root_a")
+        v.rich() { mut v =>
+            v.span("session ", dim_sty())
+            v.span("$sr / $sw", val_sty())
+            v.span("  avail ", dim_sty())
+            v.span(root_a, val_sty())
+        }
         let smart_status = if s.snap.smart_status_ok < 0 { "--" } else if s.snap.smart_status_ok == 1 { "OK" } else { "WARNING" }
-        let smart_hex = if s.snap.smart_status_ok == 0 { INK_RED } else { INK_DISK }
+        let smart_hex = if s.snap.smart_status_ok == 0 { INK_RED } else { INK_LIVE }
         let wear = if s.snap.smart_wear_remaining < 0 { "--" } else { "${s.snap.smart_wear_remaining}%" }
         v.rich() { mut v =>
             v.span("smart ", dim_sty())
             v.span(smart_status, sty(s.color, smart_hex, true))
-            v.span("  wear left $wear", dim_sty())
+            v.span("  wear ", dim_sty())
+            v.span(wear, val_sty())
             if s.snap.smart_model != "" {
                 v.span("  ${s.snap.smart_model}", dim_sty())
             }
@@ -417,15 +548,29 @@ priv fn group_disk(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bo
             let written = format_tb_x100(s.snap.smart_written_tb_x100)
             let read_tb = format_tb_x100(s.snap.smart_read_tb_x100)
             let smart_temp = temp_str(s, s.snap.smart_temp_c_x10)
-            kv_line(mut v, "used $used  spare $spare (thr $threshold)  errors $errors")
-            kv_line(mut v, "written $written  read $read_tb  smart temp $smart_temp")
+            v.rich() { mut v =>
+                v.span("used ", dim_sty())
+                v.span(used, val_sty())
+                v.span("  spare ", dim_sty())
+                v.span("$spare (thr $threshold)", val_sty())
+                v.span("  errors ", dim_sty())
+                v.span(errors, val_sty())
+            }
+            v.rich() { mut v =>
+                v.span("written ", dim_sty())
+                v.span(written, val_sty())
+                v.span("  read ", dim_sty())
+                v.span(read_tb, val_sty())
+                v.span("  temp ", dim_sty())
+                v.span(smart_temp, val_sty())
+            }
         }
     v.end(move g)
 }
 
 priv fn temp_row(s: view State, mut v: tui.View<Msg>, label: str, x10: i64, bar_w: i64) {
     // Temperature bar scale is 0..100 C, so x10 is already permille.
-    bar_line(s, mut v, label, x10, INK_THERM, temp_str(s, x10), bar_w)
+    bar_line(s, mut v, label, x10, temp_hex(x10), pad_left(temp_str(s, x10), 7), bar_w)
 }
 
 priv fn group_thermal(s: view State, mut v: tui.View<Msg>, wide: bool, detailed: bool, inner_w: i64) {
@@ -438,7 +583,12 @@ priv fn group_thermal(s: view State, mut v: tui.View<Msg>, wide: bool, detailed:
         if detailed {
             let pmu2 = temp_str(s, s.snap.temp_pmu2)
             let ssd = temp_str(s, s.snap.temp_ssd)
-            kv_line(mut v, "pmu2 $pmu2  ssd $ssd")
+            v.rich() { mut v =>
+                v.span("pmu2 ", dim_sty())
+                v.span(pmu2, val_sty())
+                v.span("  ssd ", dim_sty())
+                v.span(ssd, val_sty())
+            }
         }
         let fan = if s.snap.fan_rpm < 0 {
             "--"
@@ -497,8 +647,11 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
     let up = uptime_str(s.snap.uptime)
     let load = format_loadavg(s.snap.load_1m_x100, s.snap.load_5m_x100, s.snap.load_15m_x100)
     let separator = sep(s)
+    let dot = if s.ascii { "*" } else { "●" }
+    let dot_hex = if s.paused { INK_AMBER } else { INK_LIVE }
     v.col(tui.Box { width: tui.Sizing.Fill, height: tui.Sizing.Fill, padding: tui.Insets.xy(1, 0), gap: if wide { 1 } else { 0 } }) { mut v =>
         v.rich() { mut v =>
+            v.span("$dot ", sty(s.color, dot_hex, true))
             v.span("Blood Monitor", sty(s.color, INK_CPU, true))
             if s.paused {
                 v.span(" [PAUSED]", sty(s.color, INK_AMBER, true))
@@ -533,7 +686,14 @@ priv fn draw_tui(s: view State, mut v: tui.View<Msg>) {
             group_power(s, mut v, wide, detailed, inner_w)
         }
         let pause_hint = if s.paused { "resume" } else { "pause" }
-        v.text("q quit${separator}space $pause_hint${separator}+/- ${s.interval_s}s${separator}tick ${s.ticks}", .{ dim: true })
+        v.rich() { mut v =>
+            v.span("q", sty(s.color, INK_KEY, true))
+            v.span(" quit${separator}", dim_sty())
+            v.span("space", sty(s.color, INK_KEY, true))
+            v.span(" $pause_hint${separator}", dim_sty())
+            v.span("+/-", sty(s.color, INK_KEY, true))
+            v.span(" ${s.interval_s}s${separator}tick ${s.ticks}", dim_sty())
+        }
         if s.diag {
             v.text("diag mode ${s.mode}: net ${s.net_ms}ms disk ${s.disk_ms}ms therm ${s.therm_ms}ms gpu ${s.gpu_ms}ms smart ${s.smart_ms}ms classify x${s.classify_count} ip x${s.ip_count} wake ${s.wake_count} skipped ${s.skipped}", .{ dim: true })
         }
@@ -710,12 +870,14 @@ test "layout bar sparkline seams" {
     assert storage_level(899) == 1
     assert storage_level(900) == 2
     assert storage_level(-1) == -1
-    assert bar_str(0, 10, true) == "----------"
-    assert bar_str(500, 10, true) == "#####-----"
-    assert bar_str(1000, 10, true) == "##########"
-    assert bar_str(-1, 10, true) == "----------"
-    assert bar_str(123, 10, true) == "#---------"
-    assert bar_str(500, 4, false) == "██░░"
+    assert "${bar_filled(0, 10, true)}${bar_empty(0, 10, true)}" == "----------"
+    assert "${bar_filled(500, 10, true)}${bar_empty(500, 10, true)}" == "#####-----"
+    assert "${bar_filled(1000, 10, true)}${bar_empty(1000, 10, true)}" == "##########"
+    assert "${bar_filled(-1, 10, true)}${bar_empty(-1, 10, true)}" == "----------"
+    assert "${bar_filled(123, 10, true)}${bar_empty(123, 10, true)}" == "#---------"
+    assert "${bar_filled(500, 4, false)}${bar_empty(500, 4, false)}" == "██░░"
+    assert "${bar_filled(125, 4, false)}${bar_empty(125, 4, false)}" == "▌░░░"
+    assert "${bar_filled(10, 10, false)}${bar_empty(10, 10, false)}" == "▏░░░░░░░░░"
     assert spark_block(" .:-=+*#@", 60, true) == " .:-=+*#@"
     assert spark_block(" .:-=+*#@", 60, false) == " ▁▂▃▄▅▆▇█"
     assert spark_block(" .:-=+*#@", 4, false) == "▅▆▇█"
@@ -758,7 +920,7 @@ test "tui wide draws all groups, loadavg, gpu detail, and per-core E/P without d
     let state = fixture_state()
     let app = tui.TestApp.new<Msg>(120, 32)
     app.draw { mut v => draw_tui(state, mut v) }
-    assert app.contains("Blood Monitor")
+    assert app.contains("● Blood Monitor")
     assert app.contains("load 1.76 1.60 1.46")
     assert app.contains("uptime 1d 1h 1m")
     assert app.contains("CPU")
@@ -776,12 +938,12 @@ test "tui wide draws all groups, loadavg, gpu detail, and per-core E/P without d
     assert app.contains("Network")
     assert app.contains("eth  en0 192.168.1.10")
     assert app.contains("wifi en1 192.168.1.11")
-    assert app.contains("session down 256.0 MiB  up 1.0 MiB")
+    assert app.contains("session ↓ 256.0 MiB  ↑ 1.0 MiB")
     assert app.contains("Disk")
     assert app.contains("97.9 GiB / 228.3 GiB")
     assert app.contains("session 16.4 MiB / 52.1 MiB")
     assert app.contains("smart OK")
-    assert app.contains("wear left 99%")
+    assert app.contains("wear 99%")
     assert app.contains("APPLE SSD AP0256Z")
     assert app.contains("written 1.23 TB")
     assert app.contains("read 4.56 TB")
