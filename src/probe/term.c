@@ -23,6 +23,7 @@ static void write_literal(const char *s) {
             if (errno == EINTR) continue;
             break;
         }
+        if (n == 0) break;
         off += (size_t)n;
     }
 }
@@ -107,7 +108,9 @@ int64_t term_poll_key(int64_t timeout_ms) {
     pfd.fd = STDIN_FILENO;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int rc = poll(&pfd, 1, (int)timeout_ms);
+    int timeout = timeout_ms < 0 ? -1 :
+        (timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms);
+    int rc = poll(&pfd, 1, timeout);
     if (rc <= 0) return -1;
     if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return -2;
     if (pfd.revents & POLLIN) {
