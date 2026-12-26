@@ -1,4 +1,4 @@
-/* Standalone unit tests for the pure C counter engine (csource/counter.c). */
+/* Standalone unit tests for the pure C counter engine (src/probe/counter.c). */
 #include "counter.h"
 #include <assert.h>
 #include <stdio.h>

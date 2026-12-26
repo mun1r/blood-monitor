@@ -456,10 +456,9 @@ static void clear_smart_state(void) {
     smart_model[0] = '\0';
 }
 
-/* Pure-logic mirrors live in main.blood seams; same rules here:
- * spare/threshold/used within 0..100, an all-zero log is a failed
- * read, temperature valid only 200..450 K, data units are 512000
- * bytes, wear remaining clamps at 0. */
+/* NVMe SMART validation rules: spare/threshold/used within 0..100,
+ * an all-zero log is a failed read, temperature valid only 273..450 K,
+ * data units are 512000 bytes, wear remaining clamps at 0. */
 static int fill_smart_state(const ProbeNVMeSMARTData *raw,
                             const char *model) {
     int any_counter = raw->DATA_UNITS_READ[0] || raw->DATA_UNITS_READ[1] ||

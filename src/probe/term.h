@@ -1,6 +1,4 @@
-/* Shared FFI declarations for the C terminal helper.
- * src/tui.c3 mirrors these as `extern fn` declarations;
- * scripts/check-ffi.sh fails when the two sides drift. */
+/* Portable POSIX raw terminal, resize/signal, and key-polling helper. */
 #ifndef M4_MONITOR_TERM_H
 #define M4_MONITOR_TERM_H
 

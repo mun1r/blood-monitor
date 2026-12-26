@@ -1,5 +1,5 @@
-/* Internal helpers and cross-domain hooks shared by csource/sampler_*.c.
- * Not part of the public C3 FFI (see csource/sampler.h). */
+/* Internal helpers and cross-domain hooks shared by src/probe/sampler_*.c.
+ * Public API is declared in src/probe/sampler.h. */
 #ifndef M4_MONITOR_SAMPLER_INTERNAL_H
 #define M4_MONITOR_SAMPLER_INTERNAL_H
 

@@ -1,6 +1,4 @@
-/* Shared FFI declarations for the C sampler core.
- * src/sampler.c3 mirrors these as `extern fn` declarations;
- * scripts/check-ffi.sh fails when the two sides drift. */
+/* Public API for the platform system samplers (src/probe/sampler_*.c). */
 #ifndef M4_MONITOR_SAMPLER_H
 #define M4_MONITOR_SAMPLER_H
 

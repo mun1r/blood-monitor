@@ -2,11 +2,11 @@ m4-monitor
 Copyright (c) 2026 mun1r
 Licensed under the MIT License; see LICENSE.
 
-The C sampler modules in csource/sampler_*.c reuse metric definitions
-verified for MiniMonitor on a Mac mini M4 (same author).
+The platform sampler modules in src/probe/sampler_*.c reuse metric
+definitions verified for MiniMonitor on a Mac mini M4 (same author).
 
 Third-party attributions:
-- AppleCLPC aggregate energy report IDs in csource/sampler_thermal.c are
+- AppleCLPC aggregate energy report IDs in src/probe/sampler_thermal.c are
   protocol facts from macmon (Copyright (c) 2024 vladkens, MIT License,
   https://github.com/vladkens/macmon).
 
