@@ -301,6 +301,8 @@ static void test_frame_diff_and_height_fit(void) {
     sb_init(&sb, f1, sizeof(f1));
     render_frame(&s, 120, 31, &sb);
     size_t len1 = sb.len;
+    /* Right panel borders must reset SGR and re-emit INK_BORDER (no style bleed). */
+    assert(contains(f1, "\x1b[0m\x1b[38;2;92;102;138m │"));
     /* Identical frame diffs to just the sync wrapper. */
     size_t dlen = frame_diff(f1, len1, f1, len1, dbuf, sizeof(dbuf));
     assert(dlen > 0 && dlen < 32);

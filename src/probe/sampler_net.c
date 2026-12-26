@@ -298,40 +298,29 @@ int64_t probe_network_refresh(void) {
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
     last_net_refresh = now;
     int mib[6] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
-    /* One sysctl into the cached buffer (sized 2x the last list): the
-     * size-probe call made the kernel build the whole list twice per
-     * tick. Only when the buffer is missing/too small do we probe the
-     * size, grow, and retry once; a truncated list is never parsed. */
-    if (!net_buf) {
-        size_t need = 0;
-        if (sysctl(mib, 6, NULL, &need, NULL, 0) != 0 || need == 0) {
-            net_available = 0; net_down = net_up = -1; return 0;
-        }
-        net_buf = (uint8_t *)realloc(NULL, need * 2);
-        if (!net_buf) { net_available = 0; return 0; }
-        net_buf_cap = need * 2;
-    }
-    uint8_t *buf = net_buf;
+    /* Fast path: one sysctl into the cached buffer; size it only on first
+     * use or when the interface list outgrows it (ENOMEM). */
     size_t len = net_buf_cap;
-    if (sysctl(mib, 6, buf, &len, NULL, 0) != 0) {
-        size_t need = 0;
-        if (sysctl(mib, 6, NULL, &need, NULL, 0) != 0 || need == 0 ||
-            need * 2 <= net_buf_cap) {
+    if (!net_buf || sysctl(mib, 6, net_buf, &len, NULL, 0) != 0) {
+        len = 0;
+        if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0 || len == 0) {
             net_available = 0; net_down = net_up = -1; return 0;
         }
-        uint8_t *grown = (uint8_t *)realloc(net_buf, need * 2);
-        if (!grown) { net_available = 0; return 0; }
-        net_buf = grown;
-        net_buf_cap = need * 2;
-        buf = net_buf;
+        if (len * 2 > net_buf_cap) {
+            uint8_t *grown = (uint8_t *)realloc(net_buf, len * 2);
+            if (!grown) { net_available = 0; return 0; }
+            net_buf = grown;
+            net_buf_cap = len * 2;
+        }
         len = net_buf_cap;
-        if (sysctl(mib, 6, buf, &len, NULL, 0) != 0) {
+        if (sysctl(mib, 6, net_buf, &len, NULL, 0) != 0) {
             net_available = 0; net_down = net_up = -1; return 0;
         }
     }
     if (len == 0) {
         net_available = 0; net_down = net_up = -1; return 0;
     }
+    uint8_t *buf = net_buf;
     NetIface ifaces[PROBE_MAX_ENTS];
     int n = 0, need_classify = 0, parse_ok = 1;
     size_t offset = 0;
