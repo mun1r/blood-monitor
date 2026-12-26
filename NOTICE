@@ -10,6 +10,6 @@ Third-party attributions:
   protocol facts from macmon (Copyright (c) 2024 vladkens, MIT License,
   https://github.com/vladkens/macmon).
 
-No external third-party runtime dependencies are required; the CLI and ANSI
-TUI are implemented directly in C3 using the C3 standard library and POSIX
-termios.
+No external third-party runtime dependencies are required; the CLI,
+zero-allocation ANSI TUI, and system samplers are implemented directly in
+pure C11 using POSIX termios and native OS frameworks.
