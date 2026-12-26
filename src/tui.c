@@ -84,7 +84,11 @@ static size_t utf8_take_cols_len(const char *s, size_t len, int64_t max_cols) {
 
 static int64_t permille_of(int64_t part, int64_t total) {
     if (part < 0 || total <= 0) return -1;
-    int64_t p = (int64_t)((__int128)part * 1000 / total);
+    /* int64 fast path; __int128 only for huge byte counts (software
+     * division on arm64). Identical result either way. */
+    int64_t p = part <= INT64_MAX / 1000
+                    ? part * 1000 / total
+                    : (int64_t)((__int128)part * 1000 / total);
     return p > 1000 ? 1000 : p;
 }
 
@@ -215,6 +219,11 @@ typedef struct {
     size_t len;
     int64_t cols;
     int64_t max_cols;
+    /* Active SGR style for coalescing: 0 plain, 1 color, 2 bold, 3 dim.
+     * Frame assembly resets at every row end, so a line may end styled. */
+    int style_kind;
+    uint32_t style_hex;
+    bool style_bold;
 } Line;
 
 static void line_init(Line *l, int64_t max_cols) {
@@ -222,6 +231,9 @@ static void line_init(Line *l, int64_t max_cols) {
     l->len = 0;
     l->cols = 0;
     l->max_cols = max_cols;
+    l->style_kind = 0;
+    l->style_hex = 0;
+    l->style_bold = false;
 }
 
 static void line_append_spaces(Line *l, int64_t count) {
@@ -252,29 +264,47 @@ static void line_span(Line *l, bool color, uint32_t hex, bool bold, bool dim, co
         if (slen == 0) return;
     }
     StrBuf sb = { l->raw, l->len, LINE_BUF_CAP };
+    /* Style coalescing: emit SGR only on change. A reset is needed only
+     * when bold/dim/color must turn off, since setting a new fg color
+     * overrides the old one but does not clear bold or dim. */
     if (color) {
-        const char *esc = ink_escape(hex, bold);
-        if (esc) sb_puts(&sb, esc);
-        else {
-            unsigned r = (hex >> 16) & 0xFFU;
-            unsigned g = (hex >> 8) & 0xFFU;
-            unsigned b = hex & 0xFFU;
-            if (bold) sb_printf(&sb, "\x1b[1;38;2;%u;%u;%um", r, g, b);
-            else      sb_printf(&sb, "\x1b[38;2;%u;%u;%um", r, g, b);
+        if (l->style_kind != 1 || l->style_hex != hex ||
+            l->style_bold != bold) {
+            if (l->style_kind == 3 || (l->style_bold && !bold))
+                sb_puts(&sb, "\x1b[0m");
+            const char *esc = ink_escape(hex, bold);
+            if (esc) sb_puts(&sb, esc);
+            else {
+                unsigned r = (hex >> 16) & 0xFFU;
+                unsigned g = (hex >> 8) & 0xFFU;
+                unsigned b = hex & 0xFFU;
+                if (bold) sb_printf(&sb, "\x1b[1;38;2;%u;%u;%um", r, g, b);
+                else      sb_printf(&sb, "\x1b[38;2;%u;%u;%um", r, g, b);
+            }
+            l->style_kind = 1;
+            l->style_hex = hex;
+            l->style_bold = bold;
         }
-        sb_putn(&sb, text, slen);
-        sb_puts(&sb, "\x1b[0m");
     } else if (bold) {
-        sb_puts(&sb, "\x1b[1m");
-        sb_putn(&sb, text, slen);
-        sb_puts(&sb, "\x1b[0m");
+        if (l->style_kind != 2) {
+            if (l->style_kind != 0) sb_puts(&sb, "\x1b[0m");
+            sb_puts(&sb, "\x1b[1m");
+            l->style_kind = 2;
+            l->style_bold = true;
+        }
     } else if (dim) {
-        sb_puts(&sb, "\x1b[2m");
-        sb_putn(&sb, text, slen);
+        if (l->style_kind != 3) {
+            if (l->style_kind != 0) sb_puts(&sb, "\x1b[0m");
+            sb_puts(&sb, "\x1b[2m");
+            l->style_kind = 3;
+            l->style_bold = false;
+        }
+    } else if (l->style_kind != 0) {
         sb_puts(&sb, "\x1b[0m");
-    } else {
-        sb_putn(&sb, text, slen);
+        l->style_kind = 0;
+        l->style_bold = false;
     }
+    sb_putn(&sb, text, slen);
     l->len = sb.len;
     l->cols += span_cols;
 }
@@ -725,7 +755,12 @@ static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p,
             sb_putn(&rsb, p->rows[i].raw, p->rows[i].len);
             int64_t pad = inner_w - p->rows[i].cols;
             if (pad > 0) sb_repeat_c(&rsb, ' ', (size_t)pad);
+            /* Panel row may end styled (coalescing); reset so the right
+             * border does not inherit bold/dim. */
+            sb_puts(&rsb, "\x1b[0m");
             row.len = rsb.len;
+            row.style_kind = 0;
+            row.style_bold = false;
             line_acc(&row, s, INK_BORDER, false, vright);
             col_push_n(dst, row.raw, row.len);
         }
@@ -832,7 +867,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     sb_puts(frame, "\x1b[?2026h\x1b[H");
     int64_t card_rows = (bordered ? 10 : 8) + 2 + (s->diag ? 1 : 0);
     int64_t top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
-    for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[K\r\n");
+    for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     if (content_w >= 44) snprintf(meta, sizeof(meta), "load %s%sup %s", load, sep, up);
     else snprintf(meta, sizeof(meta), "up %s", up);
@@ -840,7 +875,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     build_header_line(&hdr, s, content_w, meta);
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, hdr.raw, hdr.len);
-    sb_puts(frame, "\x1b[K\r\n");
+    sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     Panel *card = &g_panels[0];
     panel_init(card, "", "", 0);
@@ -982,14 +1017,14 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     for (size_t r = 0; r < g_left_col.count; r++) {
         sb_repeat_c(frame, ' ', (size_t)side_pad);
         sb_putn(frame, g_left_col.rows[r], g_left_col.lens[r]);
-        sb_puts(frame, "\x1b[K\r\n");
+        sb_puts(frame, "\x1b[0m\x1b[K\r\n");
     }
 
     Line ftr;
     build_footer_line(&ftr, s, content_w, "full");
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, ftr.raw, ftr.len);
-    sb_puts(frame, "\x1b[K");
+    sb_puts(frame, "\x1b[0m\x1b[K");
 
     if (s->diag) {
         sb_puts(frame, "\r\n");
@@ -1002,7 +1037,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             (int)s->mode, s->net_ms, s->disk_ms, s->therm_ms, s->gpu_ms, s->smart_ms, s->wake_count, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[K");
+        sb_puts(frame, "\x1b[0m\x1b[K");
     }
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
@@ -1048,10 +1083,10 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     build_header_line(&hdr, s, content_w, meta);
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, hdr.raw, hdr.len);
-    sb_puts(frame, "\x1b[K\r\n");
+    sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     int64_t need_for_gaps = 31 + (s->diag ? 1 : 0);
-    if (wide && height >= need_for_gaps) sb_puts(frame, "\x1b[K\r\n");
+    if (wide && height >= need_for_gaps) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     build_cpu(&g_panels[0], s, detailed, tall, inner_w);
     build_gpu(&g_panels[1], s, detailed, inner_w);
@@ -1088,9 +1123,9 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
             sb_puts(frame, "  ");
             if (r < g_right_col.count && g_right_col.rows[r][0] != '\0')
                 sb_putn(frame, g_right_col.rows[r], g_right_col.lens[r]);
-            sb_puts(frame, "\x1b[K\r\n");
+            sb_puts(frame, "\x1b[0m\x1b[K\r\n");
         }
-        if (height >= need_for_gaps - 1) sb_puts(frame, "\x1b[K\r\n");
+        if (height >= need_for_gaps - 1) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
     } else {
         g_left_col.count = 0;
         char rstr[512];
@@ -1108,7 +1143,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         for (size_t r = 0; r < g_left_col.count; r++) {
             sb_repeat_c(frame, ' ', (size_t)side_pad);
             sb_putn(frame, g_left_col.rows[r], g_left_col.lens[r]);
-            sb_puts(frame, "\x1b[K\r\n");
+            sb_puts(frame, "\x1b[0m\x1b[K\r\n");
         }
     }
 
@@ -1116,7 +1151,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     build_footer_line(&ftr, s, content_w, "compact");
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, ftr.raw, ftr.len);
-    sb_puts(frame, "\x1b[K");
+    sb_puts(frame, "\x1b[0m\x1b[K");
 
     if (s->diag) {
         sb_puts(frame, "\r\n");
@@ -1130,7 +1165,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
             s->classify_count, s->ip_count, s->wake_count, s->skipped, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[K");
+        sb_puts(frame, "\x1b[0m\x1b[K");
     }
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
