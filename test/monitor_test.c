@@ -269,6 +269,53 @@ static void test_json_nulls_and_version(void) {
     assert(strcmp(version_text(), "m4-monitor 1.0.0 (C11)\n") == 0);
 }
 
+static void test_frame_diff_and_height_fit(void) {
+    TuiState s;
+    memset(&s, 0, sizeof(s));
+    s.snap = snapshot_empty();
+    s.snap.cpus = 10;
+    s.snap.uptime = 90061;
+    s.snap.cpu_x10 = 423;
+    s.interval_s = 2;
+    s.color = true;
+
+    static char f1[32768], f2[32768], dbuf[32768];
+    StrBuf sb;
+    /* Full layout must never exceed the terminal height (detailed
+     * thresholds included), wide and one-column, diag on and off. */
+    for (int diag = 0; diag <= 1; diag++) {
+        s.diag = diag != 0;
+        for (int64_t h = 24; h <= 40; h++) {
+            sb_init(&sb, f1, sizeof(f1));
+            render_frame(&s, 120, h, &sb);
+            assert(count_lines(sb.data) <= h);
+        }
+        for (int64_t h = 30; h <= 55; h++) {
+            sb_init(&sb, f1, sizeof(f1));
+            render_frame(&s, 80, h, &sb);
+            assert(count_lines(sb.data) <= h);
+        }
+    }
+    s.diag = false;
+
+    sb_init(&sb, f1, sizeof(f1));
+    render_frame(&s, 120, 31, &sb);
+    size_t len1 = sb.len;
+    /* Identical frame diffs to just the sync wrapper. */
+    size_t dlen = frame_diff(f1, len1, f1, len1, dbuf, sizeof(dbuf));
+    assert(dlen > 0 && dlen < 32);
+    /* One changed value: diff smaller than full frame, carries new row. */
+    s.snap.cpu_x10 = 987;
+    sb_init(&sb, f2, sizeof(f2));
+    render_frame(&s, 120, 31, &sb);
+    dlen = frame_diff(f1, len1, f2, sb.len, dbuf, sizeof(dbuf));
+    assert(dlen > 0 && dlen < sb.len);
+    dbuf[dlen] = '\0';
+    assert(contains(dbuf, "98.7%"));
+    /* No previous frame: caller must send full. */
+    assert(frame_diff(NULL, 0, f2, sb.len, dbuf, sizeof(dbuf)) == 0);
+}
+
 int main(void) {
     test_formatters();
     test_bars_and_sparklines();
@@ -277,6 +324,7 @@ int main(void) {
     test_render_frame_smoke();
     test_layout_fit_and_toggle();
     test_json_nulls_and_version();
-    printf("monitor_test: 7 passed, 0 failed\n");
+    test_frame_diff_and_height_fit();
+    printf("monitor_test: 8 passed, 0 failed\n");
     return 0;
 }

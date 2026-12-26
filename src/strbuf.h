@@ -3,6 +3,7 @@
 #define M4_MONITOR_STRBUF_H
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -61,6 +62,21 @@ static inline void sb_repeat_s(StrBuf *sb, const char *s, size_t count) {
         memcpy(sb->data + sb->len, s, slen);
         sb->len += slen;
     }
+    sb->data[sb->len] = '\0';
+}
+
+/* Fast unsigned decimal append (no printf machinery). */
+static inline void sb_put_u64(StrBuf *sb, uint64_t v) {
+    char tmp[20];
+    size_t n = 0;
+    do {
+        tmp[n++] = (char)('0' + (v % 10U));
+        v /= 10U;
+    } while (v != 0);
+    if (sb->len + 1 >= sb->cap) return;
+    size_t avail = sb->cap - sb->len - 1;
+    if (n > avail) n = avail;
+    for (size_t i = 0; i < n; i++) sb->data[sb->len++] = tmp[n - 1 - i];
     sb->data[sb->len] = '\0';
 }
 

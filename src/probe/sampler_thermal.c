@@ -36,6 +36,12 @@ static inline double now_seconds(void) { return probe_now_seconds(); }
 static int64_t temp_p_x10 = -1, temp_e_x10 = -1, temp_gpu_x10 = -1;
 static int64_t temp_soc_x10 = -1, temp_pmu2_x10 = -1, temp_ssd_x10 = -1;
 static int64_t fan_rpm = -1, fan_max_rpm = -1;
+#if defined(__APPLE__)
+/* FNum and per-fan F<i>Mx are hardware constants: cache after the first
+ * validated read, drop on wake / SMC reopen. F<i>Ac stays live. */
+static int fan_count_cached = -1;
+static double fan_max_cached[10];
+#endif
 static int64_t power_system_mw = -1, power_adapter_mw = -1;
 static int64_t soc_cpu_mw = -1, soc_gpu_mw = -1, soc_ane_mw = -1;
 static int64_t soc_dram_mw = -1, soc_dcs_mw = -1, soc_package_mw = -1;
@@ -526,11 +532,14 @@ static double last_ior_setup = -1000.0;
 static int ior_failures = 0;
 
 static int os_major_version(void) {
+    static int cached = -1; /* OS version cannot change under a process */
+    if (cached >= 0) return cached;
     char version[32] = "";
     size_t size = sizeof(version);
     if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0)
         return 0;
-    return atoi(version);
+    cached = atoi(version);
+    return cached;
 }
 static CFNumberRef cf_number_i64(int64_t value) {
     return CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
@@ -899,22 +908,32 @@ static int thermal_refresh_inner(double now) {
             temp_aggregate(&nand, 1, 0, 1, &v))
             temp_ssd_x10 = x10_of(v);
     }
-    /* Fan: FNum/F0Mx discovery cached in key table, F0Ac live. */
+    /* Fan: FNum/F<i>Mx cached constants, F<i>Ac live. */
     fan_rpm = fan_max_rpm = -1;
-    double fnum = 0.0;
-    if (smc_read_named("FNum", &fnum) && fnum >= 1.0 && fnum <= 10.0 &&
-        fnum == floor(fnum)) {
+    if (fan_count_cached < 0) {
+        double fnum = 0.0;
+        if (smc_read_named("FNum", &fnum) && fnum >= 1.0 && fnum <= 10.0 &&
+            fnum == floor(fnum)) {
+            fan_count_cached = (int)fnum;
+            for (int i = 0; i < 10; i++) fan_max_cached[i] = -1.0;
+        }
+    }
+    if (fan_count_cached > 0) {
         double best = -1.0, best_max = -1.0;
-        for (int i = 0; i < (int)fnum; i++) {
+        for (int i = 0; i < fan_count_cached; i++) {
             char ac[5] = {'F', (char)('0' + i), 'A', 'c', '\0'};
-            char mx[5] = {'F', (char)('0' + i), 'M', 'x', '\0'};
-            double rpm = 0.0, max_rpm = 0.0;
+            double rpm = 0.0;
             if (smc_read_named(ac, &rpm) && rpm >= 0.0 && rpm < 20000.0 &&
                 rpm > best) {
                 best = rpm;
-                best_max = smc_read_named(mx, &max_rpm) && max_rpm > 0.0 &&
-                                   max_rpm < 20000.0
-                               ? max_rpm : -1.0;
+                if (fan_max_cached[i] <= 0.0) {
+                    char mx[5] = {'F', (char)('0' + i), 'M', 'x', '\0'};
+                    double max_rpm = 0.0;
+                    if (smc_read_named(mx, &max_rpm) && max_rpm > 0.0 &&
+                        max_rpm < 20000.0)
+                        fan_max_cached[i] = max_rpm;
+                }
+                best_max = fan_max_cached[i];
             }
         }
         if (best >= 0.0) {
@@ -941,6 +960,7 @@ static int thermal_refresh_inner(double now) {
     } else if (smc_conn != 0 && ++smc_failures >= 3) {
         smc_close();
         smc_setup_done = 0;
+        fan_count_cached = -1;
     }
     ior_update(now);
     return temp_p_x10 >= 0 || power_system_mw >= 0;
@@ -952,6 +972,7 @@ void probe_thermal_on_wake(void) {
 #if defined(__APPLE__)
     smc_close();
     smc_setup_done = 0;
+    fan_count_cached = -1;
     last_smc_setup = -1000.0;
     memset(&smooth_p, 0, sizeof(smooth_p));
     memset(&smooth_e, 0, sizeof(smooth_e));

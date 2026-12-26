@@ -168,16 +168,43 @@ void history_push(History *h, char c) {
     h->buf[h->len] = '\0';
 }
 
-/* ---- Pure formatters (zero dynamic allocation) ---- */
-static const char *format_one_dec(double v, const char *unit, char *buf, size_t cap) {
-    uint64_t scaled = (uint64_t)(v * 10.0 + 0.5);
-    snprintf(buf, cap, "%" PRIu64 ".%" PRIu64 " %s", scaled / 10, scaled % 10, unit);
+/* ---- Pure formatters (zero dynamic allocation, no printf) ---- */
+/* All values reaching these helpers are >= 0 (negatives become "--"). */
+static StrBuf fmt_sb(char *buf, size_t cap) {
+    StrBuf sb;
+    sb_init(&sb, buf, cap);
+    return sb;
+}
+
+static const char *fmt_dash(char *buf, size_t cap) {
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_puts(&sb, "--");
     return buf;
 }
 
+/* "<whole>.<frac> <unit>" from a value already scaled by 10. */
+static const char *format_scaled10(uint64_t scaled, const char *unit, char *buf, size_t cap) {
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, scaled / 10);
+    sb_putc(&sb, '.');
+    sb_putc(&sb, (char)('0' + (scaled % 10)));
+    sb_putc(&sb, ' ');
+    sb_puts(&sb, unit);
+    return buf;
+}
+
+static const char *format_one_dec(double v, const char *unit, char *buf, size_t cap) {
+    return format_scaled10((uint64_t)(v * 10.0 + 0.5), unit, buf, cap);
+}
+
 const char *format_bytes(int64_t n, char *buf, size_t cap) {
-    if (n < 0) { snprintf(buf, cap, "--"); return buf; }
-    if (n < 1024) { snprintf(buf, cap, "%" PRId64 " B", n); return buf; }
+    if (n < 0) return fmt_dash(buf, cap);
+    if (n < 1024) {
+        StrBuf sb = fmt_sb(buf, cap);
+        sb_put_u64(&sb, (uint64_t)n);
+        sb_puts(&sb, " B");
+        return buf;
+    }
     double kib = (double)n / 1024.0;
     if (kib < 1024.0) return format_one_dec(kib, "KiB", buf, cap);
     double mib = kib / 1024.0;
@@ -188,64 +215,106 @@ const char *format_bytes(int64_t n, char *buf, size_t cap) {
 }
 
 const char *format_rate(int64_t bps, char *buf, size_t cap) {
-    if (bps < 0) { snprintf(buf, cap, "--"); return buf; }
-    if (bps < 1024) { snprintf(buf, cap, "%" PRId64 " B/s", bps); return buf; }
+    if (bps < 0) return fmt_dash(buf, cap);
+    if (bps < 1024) {
+        StrBuf sb = fmt_sb(buf, cap);
+        sb_put_u64(&sb, (uint64_t)bps);
+        sb_puts(&sb, " B/s");
+        return buf;
+    }
     char tmp[32];
-    snprintf(buf, cap, "%s/s", format_bytes(bps, tmp, sizeof(tmp)));
+    format_bytes(bps, tmp, sizeof(tmp));
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_puts(&sb, tmp);
+    sb_puts(&sb, "/s");
     return buf;
 }
 
 const char *format_percent_x10(int64_t x10, char *buf, size_t cap) {
-    if (x10 < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64 ".%" PRId64 "%%", x10 / 10, x10 % 10);
+    if (x10 < 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)(x10 / 10));
+    sb_putc(&sb, '.');
+    sb_putc(&sb, (char)('0' + (x10 % 10)));
+    sb_putc(&sb, '%');
     return buf;
 }
 
 const char *format_x100(int64_t x100, char *buf, size_t cap) {
-    if (x100 < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64 ".%02" PRId64, x100 / 100, x100 % 100);
+    if (x100 < 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)(x100 / 100));
+    sb_putc(&sb, '.');
+    sb_putc(&sb, (char)('0' + ((x100 / 10) % 10)));
+    sb_putc(&sb, (char)('0' + (x100 % 10)));
     return buf;
 }
 
 const char *format_loadavg(int64_t l1, int64_t l5, int64_t l15, char *buf, size_t cap) {
-    if (l1 < 0 && l5 < 0 && l15 < 0) { snprintf(buf, cap, "--"); return buf; }
+    if (l1 < 0 && l5 < 0 && l15 < 0) return fmt_dash(buf, cap);
     char b1[24], b5[24], b15[24];
-    snprintf(buf, cap, "%s %s %s",
-        format_x100(l1, b1, sizeof(b1)),
-        format_x100(l5, b5, sizeof(b5)),
-        format_x100(l15, b15, sizeof(b15)));
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_puts(&sb, format_x100(l1, b1, sizeof(b1)));
+    sb_putc(&sb, ' ');
+    sb_puts(&sb, format_x100(l5, b5, sizeof(b5)));
+    sb_putc(&sb, ' ');
+    sb_puts(&sb, format_x100(l15, b15, sizeof(b15)));
     return buf;
 }
 
 const char *format_temp_x10(int64_t x10, bool ascii, char *buf, size_t cap) {
-    if (x10 < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64 ".%" PRId64 " %s", x10 / 10, x10 % 10, ascii ? "C" : "°C");
+    if (x10 < 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)(x10 / 10));
+    sb_putc(&sb, '.');
+    sb_putc(&sb, (char)('0' + (x10 % 10)));
+    sb_putc(&sb, ' ');
+    sb_puts(&sb, ascii ? "C" : "\xc2\xb0" "C");
     return buf;
 }
 
 const char *format_watts_mw(int64_t mw, char *buf, size_t cap) {
-    if (mw < 0) { snprintf(buf, cap, "--"); return buf; }
+    if (mw < 0) return fmt_dash(buf, cap);
     int64_t centi = (mw + 5) / 10;
-    snprintf(buf, cap, "%" PRId64 ".%02" PRId64 " W", centi / 100, centi % 100);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)(centi / 100));
+    sb_putc(&sb, '.');
+    sb_putc(&sb, (char)('0' + ((centi / 10) % 10)));
+    sb_putc(&sb, (char)('0' + (centi % 10)));
+    sb_puts(&sb, " W");
     return buf;
 }
 
 const char *format_tb_x100(int64_t x100, char *buf, size_t cap) {
-    if (x100 < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64 ".%02" PRId64 " TB", x100 / 100, x100 % 100);
+    if (x100 < 0) return fmt_dash(buf, cap);
+    char tmp[32];
+    format_x100(x100, tmp, sizeof(tmp));
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_puts(&sb, tmp);
+    sb_puts(&sb, " TB");
     return buf;
 }
 
 const char *uptime_str(int64_t seconds, char *buf, size_t cap) {
-    if (seconds < 0) { snprintf(buf, cap, "--"); return buf; }
+    if (seconds < 0) return fmt_dash(buf, cap);
     int64_t d = seconds / 86400;
     int64_t h = (seconds % 86400) / 3600;
     int64_t m = (seconds % 3600) / 60;
     int64_t sec = seconds % 60;
-    if (d > 0) snprintf(buf, cap, "%" PRId64 "d %" PRId64 "h %" PRId64 "m", d, h, m);
-    else if (h > 0) snprintf(buf, cap, "%" PRId64 "h %" PRId64 "m", h, m);
-    else if (m > 0) snprintf(buf, cap, "%" PRId64 "m %" PRId64 "s", m, sec);
-    else snprintf(buf, cap, "%" PRId64 "s", sec);
+    StrBuf sb = fmt_sb(buf, cap);
+    if (d > 0) {
+        sb_put_u64(&sb, (uint64_t)d); sb_puts(&sb, "d ");
+        sb_put_u64(&sb, (uint64_t)h); sb_puts(&sb, "h ");
+        sb_put_u64(&sb, (uint64_t)m); sb_putc(&sb, 'm');
+    } else if (h > 0) {
+        sb_put_u64(&sb, (uint64_t)h); sb_puts(&sb, "h ");
+        sb_put_u64(&sb, (uint64_t)m); sb_putc(&sb, 'm');
+    } else if (m > 0) {
+        sb_put_u64(&sb, (uint64_t)m); sb_puts(&sb, "m ");
+        sb_put_u64(&sb, (uint64_t)sec); sb_putc(&sb, 's');
+    } else {
+        sb_put_u64(&sb, (uint64_t)sec); sb_putc(&sb, 's');
+    }
     return buf;
 }
 
@@ -313,28 +382,36 @@ static void append_json_str(StrBuf *out, const char *s) {
 
 static void sb_json_i64(StrBuf *out, int64_t v) {
     if (v < 0) sb_puts(out, "null");
-    else sb_printf(out, "%" PRId64, v);
+    else sb_put_u64(out, (uint64_t)v);
 }
 
 static void sb_json_x10(StrBuf *out, int64_t v) {
-    if (v < 0) sb_puts(out, "null");
-    else sb_printf(out, "%" PRId64 ".%" PRId64, v / 10, v % 10);
+    if (v < 0) { sb_puts(out, "null"); return; }
+    sb_put_u64(out, (uint64_t)(v / 10));
+    sb_putc(out, '.');
+    sb_putc(out, (char)('0' + (v % 10)));
 }
 
 static void sb_json_x100(StrBuf *out, int64_t v) {
-    if (v < 0) sb_puts(out, "null");
-    else sb_printf(out, "%" PRId64 ".%02" PRId64, v / 100, v % 100);
+    if (v < 0) { sb_puts(out, "null"); return; }
+    sb_put_u64(out, (uint64_t)(v / 100));
+    sb_putc(out, '.');
+    sb_putc(out, (char)('0' + ((v / 10) % 10)));
+    sb_putc(out, (char)('0' + (v % 10)));
 }
 
 static const char *fmt_opt_pct(int64_t v, char *buf, size_t cap) {
-    if (v < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64 "%%", v);
+    if (v < 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)v);
+    sb_putc(&sb, '%');
     return buf;
 }
 
 static const char *fmt_opt_i64(int64_t v, char *buf, size_t cap) {
-    if (v < 0) { snprintf(buf, cap, "--"); return buf; }
-    snprintf(buf, cap, "%" PRId64, v);
+    if (v < 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    sb_put_u64(&sb, (uint64_t)v);
     return buf;
 }
 
