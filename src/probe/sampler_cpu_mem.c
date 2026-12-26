@@ -18,9 +18,13 @@
 static inline double now_seconds(void) { return probe_now_seconds(); }
 static inline double continuous_seconds(void) { return probe_continuous_seconds(); }
 
+/* Online CPU count is fixed for this machine/process: cache once > 0. */
+static int64_t cached_logical_cpus = -1;
 int64_t probe_logical_cpus(void) {
+    if (cached_logical_cpus > 0) return cached_logical_cpus;
     long n = sysconf(_SC_NPROCESSORS_ONLN);
-    return n > 0 ? (int64_t)n : -1;
+    if (n > 0) cached_logical_cpus = (int64_t)n;
+    return cached_logical_cpus;
 }
 
 int64_t probe_uptime_seconds(void) {
@@ -272,19 +276,30 @@ int64_t probe_cpu_percent_x10(void) {
     if (safe_curr > PROBE_MAX_CORES) safe_curr = PROBE_MAX_CORES;
 
     cpu_core_count = safe_curr;
-    cpu_p_count = 0;
-    cpu_e_count = 0;
-    for (int i = 0; i < safe_curr; i++) {
-        uint32_t slot = (uint32_t)i;
-        if (basic_count >= 0 && i < basic_count && basic_slots[i] >= 0 &&
-            basic_slots[i] < PROBE_MAX_CORES) {
-            slot = (uint32_t)basic_slots[i];
+    /* Kind/slot/counts are boot-stable once topology is loaded: rebuild
+     * only when the CPU count, slot map, or topology state changes. */
+    static int kind_cache_curr = -1;
+    static int kind_cache_basic = -2;
+    static int kind_cache_topo = -1;
+    if (kind_cache_curr != safe_curr || kind_cache_basic != basic_count ||
+        kind_cache_topo != cpu_topo_loaded) {
+        kind_cache_curr = safe_curr;
+        kind_cache_basic = basic_count;
+        kind_cache_topo = cpu_topo_loaded;
+        cpu_p_count = 0;
+        cpu_e_count = 0;
+        for (int i = 0; i < safe_curr; i++) {
+            uint32_t slot = (uint32_t)i;
+            if (basic_count >= 0 && i < basic_count && basic_slots[i] >= 0 &&
+                basic_slots[i] < PROBE_MAX_CORES) {
+                slot = (uint32_t)basic_slots[i];
+            }
+            uint8_t kind = slot < PROBE_MAX_CORES ? slot_kind_map[slot] : PROBE_CORE_UNKNOWN;
+            cpu_core_kind[i] = kind;
+            cpu_core_slot[i] = (int64_t)slot;
+            if (kind == PROBE_CORE_P) cpu_p_count++;
+            else if (kind == PROBE_CORE_E) cpu_e_count++;
         }
-        uint8_t kind = slot < PROBE_MAX_CORES ? slot_kind_map[slot] : PROBE_CORE_UNKNOWN;
-        cpu_core_kind[i] = kind;
-        cpu_core_slot[i] = (int64_t)slot;
-        if (kind == PROBE_CORE_P) cpu_p_count++;
-        else if (kind == PROBE_CORE_E) cpu_e_count++;
     }
 
     clear_cpu_core_pcts();

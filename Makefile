@@ -4,18 +4,32 @@ UNAME_S := $(shell uname -s)
 
 COMMON_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc -Isrc/probe
 
+# -O2 measured as fast as -O3 for this workload (render-bound, no hot
+# numeric loops) with a ~28% smaller binary; -O3 only unrolls formatting.
+# No unwind tables: nothing throws/unwinds (atexit + signal flags restore
+# the terminal); this trades crash-report backtraces for size.
+OPT_COMMON := -O2 -ffunction-sections -fdata-sections -fno-common \
+	-fno-unwind-tables -fno-asynchronous-unwind-tables
+
 ifeq ($(UNAME_S),Darwin)
   HOST_MACOS_MAJOR := $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1)
   MACOSX_DEPLOYMENT_TARGET ?= $(if $(HOST_MACOS_MAJOR),$(HOST_MACOS_MAJOR),15).0
   PLATFORM_CFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
   PLATFORM_LDFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -framework IOKit -framework CoreFoundation -framework SystemConfiguration
-  OPT_CFLAGS := -O3 -flto -ffunction-sections -fdata-sections -fno-common
+  # Tune for the build machine's chip only when it is an M4 (the target
+  # Mac mini); CI runners on older chips keep the generic arm64 baseline
+  # so their smoke test can still execute the binary.
+  HOST_CPU_BRAND := $(shell sysctl -n machdep.cpu.brand_string 2>/dev/null)
+  ifneq (,$(findstring M4,$(HOST_CPU_BRAND)))
+    PLATFORM_CFLAGS += -mcpu=apple-m4
+  endif
+  OPT_CFLAGS := $(OPT_COMMON) -flto
   OPT_LDFLAGS := -flto -Wl,-dead_strip -Wl,-S
 else
   PLATFORM_CFLAGS := -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
   PLATFORM_LDFLAGS := -lm
-  OPT_CFLAGS := -O3 -flto=auto -ffunction-sections -fdata-sections -fno-common
-  OPT_LDFLAGS := -flto=auto -Wl,--gc-sections
+  OPT_CFLAGS := $(OPT_COMMON) -flto=auto
+  OPT_LDFLAGS := -flto=auto -Wl,--gc-sections -Wl,-s
 endif
 
 HDRS := \

@@ -29,6 +29,29 @@ enum {
     INK_RED    = 0xf7768eU
 };
 
+/* Precomputed truecolor escapes for the fixed palette: line_span runs
+ * dozens of times per frame, so no vsnprintf on the hot path. */
+static const char *ink_escape(uint32_t hex, bool bold) {
+    switch (hex) {
+        case INK_BORDER: return bold ? "\x1b[1;38;2;92;102;138m" : "\x1b[38;2;92;102;138m";
+        case INK_TRACK: return bold ? "\x1b[1;38;2;76;83;110m" : "\x1b[38;2;76;83;110m";
+        case INK_KEY: return bold ? "\x1b[1;38;2;213;220;245m" : "\x1b[38;2;213;220;245m";
+        case INK_MUTED: return bold ? "\x1b[1;38;2;154;165;206m" : "\x1b[38;2;154;165;206m";
+        case INK_LIVE: return bold ? "\x1b[1;38;2;158;206;106m" : "\x1b[38;2;158;206;106m";
+        case INK_CPU: return bold ? "\x1b[1;38;2;122;162;247m" : "\x1b[38;2;122;162;247m";
+        case INK_ECORE: return bold ? "\x1b[1;38;2;125;207;255m" : "\x1b[38;2;125;207;255m";
+        case INK_MEM: return bold ? "\x1b[1;38;2;187;154;247m" : "\x1b[38;2;187;154;247m";
+        case INK_NET_UP: return bold ? "\x1b[1;38;2;115;218;202m" : "\x1b[38;2;115;218;202m";
+        case INK_DISK: return bold ? "\x1b[1;38;2;42;195;222m" : "\x1b[38;2;42;195;222m";
+        case INK_THERM: return bold ? "\x1b[1;38;2;255;158;100m" : "\x1b[38;2;255;158;100m";
+        case INK_POWER: return bold ? "\x1b[1;38;2;212;160;23m" : "\x1b[38;2;212;160;23m";
+        case INK_GPU: return bold ? "\x1b[1;38;2;244;143;177m" : "\x1b[38;2;244;143;177m";
+        case INK_AMBER: return bold ? "\x1b[1;38;2;224;175;104m" : "\x1b[38;2;224;175;104m";
+        case INK_RED: return bold ? "\x1b[1;38;2;247;118;142m" : "\x1b[38;2;247;118;142m";
+        default: return NULL;
+    }
+}
+
 static int64_t utf8_cols_n(const char *s, size_t len) {
     int64_t n = 0;
     for (size_t i = 0; i < len; i++) {
@@ -38,7 +61,11 @@ static int64_t utf8_cols_n(const char *s, size_t len) {
 }
 
 static int64_t utf8_cols(const char *s) {
-    return utf8_cols_n(s, strlen(s));
+    int64_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if ((*p & 0xC0U) != 0x80U) n++;
+    }
+    return n;
 }
 
 static size_t utf8_take_cols_len(const char *s, size_t len, int64_t max_cols) {
@@ -57,7 +84,11 @@ static size_t utf8_take_cols_len(const char *s, size_t len, int64_t max_cols) {
 
 static int64_t permille_of(int64_t part, int64_t total) {
     if (part < 0 || total <= 0) return -1;
-    int64_t p = (int64_t)((__int128)part * 1000 / total);
+    /* int64 fast path; __int128 only for huge byte counts (software
+     * division on arm64). Identical result either way. */
+    int64_t p = part <= INT64_MAX / 1000
+                    ? part * 1000 / total
+                    : (int64_t)((__int128)part * 1000 / total);
     return p > 1000 ? 1000 : p;
 }
 
@@ -164,14 +195,14 @@ const char *spark_block(const char *history, size_t hist_len, int64_t width, boo
         char c = history[i];
         if (ascii) { sb_putc(&sb, c); continue; }
         switch (c) {
-            case '.': sb_puts(&sb, "▁"); break;
-            case ':': sb_puts(&sb, "▂"); break;
-            case '-': sb_puts(&sb, "▃"); break;
-            case '=': sb_puts(&sb, "▄"); break;
-            case '+': sb_puts(&sb, "▅"); break;
-            case '*': sb_puts(&sb, "▆"); break;
-            case '#': sb_puts(&sb, "▇"); break;
-            case '@': sb_puts(&sb, "█"); break;
+            case '.': sb_putn(&sb, "▁", 3); break;
+            case ':': sb_putn(&sb, "▂", 3); break;
+            case '-': sb_putn(&sb, "▃", 3); break;
+            case '=': sb_putn(&sb, "▄", 3); break;
+            case '+': sb_putn(&sb, "▅", 3); break;
+            case '*': sb_putn(&sb, "▆", 3); break;
+            case '#': sb_putn(&sb, "▇", 3); break;
+            case '@': sb_putn(&sb, "█", 3); break;
             default:  sb_putc(&sb, ' '); break;
         }
     }
@@ -188,6 +219,11 @@ typedef struct {
     size_t len;
     int64_t cols;
     int64_t max_cols;
+    /* Active SGR style for coalescing: 0 plain, 1 color, 2 bold, 3 dim.
+     * Frame assembly resets at every row end, so a line may end styled. */
+    int style_kind;
+    uint32_t style_hex;
+    bool style_bold;
 } Line;
 
 static void line_init(Line *l, int64_t max_cols) {
@@ -195,6 +231,9 @@ static void line_init(Line *l, int64_t max_cols) {
     l->len = 0;
     l->cols = 0;
     l->max_cols = max_cols;
+    l->style_kind = 0;
+    l->style_hex = 0;
+    l->style_bold = false;
 }
 
 static void line_append_spaces(Line *l, int64_t count) {
@@ -225,25 +264,47 @@ static void line_span(Line *l, bool color, uint32_t hex, bool bold, bool dim, co
         if (slen == 0) return;
     }
     StrBuf sb = { l->raw, l->len, LINE_BUF_CAP };
+    /* Style coalescing: emit SGR only on change. A reset is needed only
+     * when bold/dim/color must turn off, since setting a new fg color
+     * overrides the old one but does not clear bold or dim. */
     if (color) {
-        unsigned r = (hex >> 16) & 0xFFU;
-        unsigned g = (hex >> 8) & 0xFFU;
-        unsigned b = hex & 0xFFU;
-        if (bold) sb_printf(&sb, "\x1b[1;38;2;%u;%u;%um", r, g, b);
-        else      sb_printf(&sb, "\x1b[38;2;%u;%u;%um", r, g, b);
-        sb_putn(&sb, text, slen);
-        sb_puts(&sb, "\x1b[0m");
+        if (l->style_kind != 1 || l->style_hex != hex ||
+            l->style_bold != bold) {
+            if (l->style_kind == 3 || (l->style_bold && !bold))
+                sb_puts(&sb, "\x1b[0m");
+            const char *esc = ink_escape(hex, bold);
+            if (esc) sb_puts(&sb, esc);
+            else {
+                unsigned r = (hex >> 16) & 0xFFU;
+                unsigned g = (hex >> 8) & 0xFFU;
+                unsigned b = hex & 0xFFU;
+                if (bold) sb_printf(&sb, "\x1b[1;38;2;%u;%u;%um", r, g, b);
+                else      sb_printf(&sb, "\x1b[38;2;%u;%u;%um", r, g, b);
+            }
+            l->style_kind = 1;
+            l->style_hex = hex;
+            l->style_bold = bold;
+        }
     } else if (bold) {
-        sb_puts(&sb, "\x1b[1m");
-        sb_putn(&sb, text, slen);
-        sb_puts(&sb, "\x1b[0m");
+        if (l->style_kind != 2) {
+            if (l->style_kind != 0) sb_puts(&sb, "\x1b[0m");
+            sb_puts(&sb, "\x1b[1m");
+            l->style_kind = 2;
+            l->style_bold = true;
+        }
     } else if (dim) {
-        sb_puts(&sb, "\x1b[2m");
-        sb_putn(&sb, text, slen);
+        if (l->style_kind != 3) {
+            if (l->style_kind != 0) sb_puts(&sb, "\x1b[0m");
+            sb_puts(&sb, "\x1b[2m");
+            l->style_kind = 3;
+            l->style_bold = false;
+        }
+    } else if (l->style_kind != 0) {
         sb_puts(&sb, "\x1b[0m");
-    } else {
-        sb_putn(&sb, text, slen);
+        l->style_kind = 0;
+        l->style_bold = false;
     }
+    sb_putn(&sb, text, slen);
     l->len = sb.len;
     l->cols += span_cols;
 }
@@ -626,6 +687,7 @@ static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inne
 /* ---- Box renderer & column stitcher (static scratch: 0 malloc, small stack) ---- */
 typedef struct {
     char rows[COL_MAX_ROWS][LINE_BUF_CAP];
+    size_t lens[COL_MAX_ROWS];
     size_t count;
 } ColLines;
 
@@ -633,13 +695,17 @@ static ColLines g_left_col;
 static ColLines g_right_col;
 static Panel g_panels[7];
 
-static void col_push(ColLines *dst, const char *line) {
+static void col_push_n(ColLines *dst, const char *line, size_t n) {
     if (dst->count >= COL_MAX_ROWS) return;
-    size_t n = strlen(line);
     if (n >= LINE_BUF_CAP) n = LINE_BUF_CAP - 1;
     memcpy(dst->rows[dst->count], line, n);
     dst->rows[dst->count][n] = '\0';
+    dst->lens[dst->count] = n;
     dst->count++;
+}
+
+static void col_push(ColLines *dst, const char *line) {
+    col_push_n(dst, line, strlen(line));
 }
 
 static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p, int64_t inner_w, bool bordered) {
@@ -675,7 +741,7 @@ static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p,
             snprintf(full, sizeof(full), "%s%s%s", s->ascii ? "+" : "╭", hbar, s->ascii ? "+" : "╮");
             line_acc(&top, s, INK_BORDER, false, full);
         }
-        col_push(dst, top.raw);
+        col_push_n(dst, top.raw, top.len);
 
         const char *vbar = s->ascii ? "|" : "│";
         char vleft[16], vright[16];
@@ -689,9 +755,14 @@ static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p,
             sb_putn(&rsb, p->rows[i].raw, p->rows[i].len);
             int64_t pad = inner_w - p->rows[i].cols;
             if (pad > 0) sb_repeat_c(&rsb, ' ', (size_t)pad);
+            /* Panel row may end styled (coalescing); reset so the right
+             * border does not inherit bold/dim. */
+            sb_puts(&rsb, "\x1b[0m");
             row.len = rsb.len;
+            row.style_kind = 0;
+            row.style_bold = false;
             line_acc(&row, s, INK_BORDER, false, vright);
-            col_push(dst, row.raw);
+            col_push_n(dst, row.raw, row.len);
         }
 
         char bbar[512], bfull[528];
@@ -702,17 +773,17 @@ static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p,
         Line bot;
         line_init(&bot, 0);
         line_acc(&bot, s, INK_BORDER, false, bfull);
-        col_push(dst, bot.raw);
+        col_push_n(dst, bot.raw, bot.len);
     } else {
         if (p->title[0]) {
             Line hdr;
             line_init(&hdr, 0);
             line_acc(&hdr, s, p->title_hex, true, p->title);
             if (p->note[0]) { line_dim(&hdr, s, "  "); line_dim(&hdr, s, p->note); }
-            col_push(dst, hdr.raw);
+            col_push_n(dst, hdr.raw, hdr.len);
         }
         for (size_t i = 0; i < p->count; i++) {
-            col_push(dst, p->rows[i].raw);
+            col_push_n(dst, p->rows[i].raw, p->rows[i].len);
         }
     }
 }
@@ -796,7 +867,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     sb_puts(frame, "\x1b[?2026h\x1b[H");
     int64_t card_rows = (bordered ? 10 : 8) + 2 + (s->diag ? 1 : 0);
     int64_t top_pad = (height > card_rows + 4) ? (height - card_rows) / 3 : 0;
-    for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[K\r\n");
+    for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     if (content_w >= 44) snprintf(meta, sizeof(meta), "load %s%sup %s", load, sep, up);
     else snprintf(meta, sizeof(meta), "up %s", up);
@@ -804,7 +875,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     build_header_line(&hdr, s, content_w, meta);
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, hdr.raw, hdr.len);
-    sb_puts(frame, "\x1b[K\r\n");
+    sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     Panel *card = &g_panels[0];
     panel_init(card, "", "", 0);
@@ -945,15 +1016,15 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     render_panel_boxed(&g_left_col, s, card, inner_w, bordered);
     for (size_t r = 0; r < g_left_col.count; r++) {
         sb_repeat_c(frame, ' ', (size_t)side_pad);
-        sb_puts(frame, g_left_col.rows[r]);
-        sb_puts(frame, "\x1b[K\r\n");
+        sb_putn(frame, g_left_col.rows[r], g_left_col.lens[r]);
+        sb_puts(frame, "\x1b[0m\x1b[K\r\n");
     }
 
     Line ftr;
     build_footer_line(&ftr, s, content_w, "full");
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, ftr.raw, ftr.len);
-    sb_puts(frame, "\x1b[K");
+    sb_puts(frame, "\x1b[0m\x1b[K");
 
     if (s->diag) {
         sb_puts(frame, "\r\n");
@@ -966,7 +1037,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             (int)s->mode, s->net_ms, s->disk_ms, s->therm_ms, s->gpu_ms, s->smart_ms, s->wake_count, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[K");
+        sb_puts(frame, "\x1b[0m\x1b[K");
     }
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
@@ -985,7 +1056,10 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         return;
     }
     bool wide = width >= 100;
-    bool detailed = height >= 26 && (wide || height >= 42);
+    /* Detailed frame needs 29 rows wide / 48 one-column (+1 diag);
+     * below that it would scroll, so stay in the shorter layout. */
+    bool detailed = wide ? height >= 29 + (s->diag ? 1 : 0)
+                         : height >= 48 + (s->diag ? 1 : 0);
     bool tall = wide && height >= 36;
 
     int64_t eff_w = width > 140 ? 140 : width;
@@ -1009,10 +1083,10 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     build_header_line(&hdr, s, content_w, meta);
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, hdr.raw, hdr.len);
-    sb_puts(frame, "\x1b[K\r\n");
+    sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     int64_t need_for_gaps = 31 + (s->diag ? 1 : 0);
-    if (wide && height >= need_for_gaps) sb_puts(frame, "\x1b[K\r\n");
+    if (wide && height >= need_for_gaps) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
     build_cpu(&g_panels[0], s, detailed, tall, inner_w);
     build_gpu(&g_panels[1], s, detailed, inner_w);
@@ -1043,15 +1117,15 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         for (size_t r = 0; r < total_rows; r++) {
             sb_repeat_c(frame, ' ', (size_t)side_pad);
             if (r < g_left_col.count && g_left_col.rows[r][0] != '\0')
-                sb_puts(frame, g_left_col.rows[r]);
+                sb_putn(frame, g_left_col.rows[r], g_left_col.lens[r]);
             else
                 sb_repeat_c(frame, ' ', (size_t)box_w);
             sb_puts(frame, "  ");
             if (r < g_right_col.count && g_right_col.rows[r][0] != '\0')
-                sb_puts(frame, g_right_col.rows[r]);
-            sb_puts(frame, "\x1b[K\r\n");
+                sb_putn(frame, g_right_col.rows[r], g_right_col.lens[r]);
+            sb_puts(frame, "\x1b[0m\x1b[K\r\n");
         }
-        if (height >= need_for_gaps - 1) sb_puts(frame, "\x1b[K\r\n");
+        if (height >= need_for_gaps - 1) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
     } else {
         g_left_col.count = 0;
         char rstr[512];
@@ -1064,12 +1138,12 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 
         for (int idx = 0; idx < 7; idx++) {
             render_panel_boxed(&g_left_col, s, &g_panels[idx], inner_w, false);
-            if (detailed && idx < 6) col_push(&g_left_col, rule.raw);
+            if (detailed && idx < 6) col_push_n(&g_left_col, rule.raw, rule.len);
         }
         for (size_t r = 0; r < g_left_col.count; r++) {
             sb_repeat_c(frame, ' ', (size_t)side_pad);
-            sb_puts(frame, g_left_col.rows[r]);
-            sb_puts(frame, "\x1b[K\r\n");
+            sb_putn(frame, g_left_col.rows[r], g_left_col.lens[r]);
+            sb_puts(frame, "\x1b[0m\x1b[K\r\n");
         }
     }
 
@@ -1077,7 +1151,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     build_footer_line(&ftr, s, content_w, "compact");
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, ftr.raw, ftr.len);
-    sb_puts(frame, "\x1b[K");
+    sb_puts(frame, "\x1b[0m\x1b[K");
 
     if (s->diag) {
         sb_puts(frame, "\r\n");
@@ -1091,7 +1165,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
             s->classify_count, s->ip_count, s->wake_count, s->skipped, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[K");
+        sb_puts(frame, "\x1b[0m\x1b[K");
     }
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
@@ -1148,6 +1222,72 @@ KeyAction handle_key_byte(TuiState *s, int64_t key) {
     return KEY_NOOP;
 }
 
+
+/* ---- Frame row-diff (steady-state output reduction) ---- */
+#define DIFF_MAX_ROWS 160
+typedef struct { const char *ptr; size_t len; } FrameRow;
+
+static size_t split_frame_rows(const char *data, size_t len, FrameRow *rows) {
+    /* Strip the sync/home prefix and clear/sync suffix render_frame adds. */
+    static const char prefix[] = "\x1b[?2026h\x1b[H";
+    static const char suffix[] = "\x1b[J\x1b[?2026l";
+    if (len >= sizeof(prefix) - 1 && memcmp(data, prefix, sizeof(prefix) - 1) == 0) {
+        data += sizeof(prefix) - 1;
+        len -= sizeof(prefix) - 1;
+    }
+    if (len >= sizeof(suffix) - 1 &&
+        memcmp(data + len - (sizeof(suffix) - 1), suffix, sizeof(suffix) - 1) == 0) {
+        len -= sizeof(suffix) - 1;
+    }
+    size_t count = 0;
+    size_t start = 0;
+    for (size_t i = 0; i + 1 < len; i++) {
+        if (data[i] == '\r' && data[i + 1] == '\n') {
+            if (count >= DIFF_MAX_ROWS) return 0;
+            rows[count].ptr = data + start;
+            rows[count].len = i - start;
+            count++;
+            start = i + 2;
+            i++;
+        }
+    }
+    if (count >= DIFF_MAX_ROWS) return 0;
+    rows[count].ptr = data + start;
+    rows[count].len = len - start;
+    return count + 1;
+}
+
+size_t frame_diff(const char *prev, size_t prev_len,
+                  const char *cur, size_t cur_len, char *out, size_t cap) {
+    if (!prev || prev_len == 0 || !cur || cur_len == 0) return 0;
+    FrameRow prow[DIFF_MAX_ROWS], crow[DIFF_MAX_ROWS];
+    size_t pn = split_frame_rows(prev, prev_len, prow);
+    size_t cn = split_frame_rows(cur, cur_len, crow);
+    if (pn == 0 || cn == 0) return 0;
+    StrBuf sb;
+    sb_init(&sb, out, cap);
+    sb_puts(&sb, "\x1b[?2026h");
+    for (size_t r = 0; r < cn; r++) {
+        if (r < pn && prow[r].len == crow[r].len &&
+            memcmp(prow[r].ptr, crow[r].ptr, crow[r].len) == 0) continue;
+        sb_puts(&sb, "\x1b[");
+        sb_put_u64(&sb, (uint64_t)(r + 1));
+        sb_puts(&sb, ";1H");
+        sb_putn(&sb, crow[r].ptr, crow[r].len);
+        /* Ensure stale cells right of a shorter row are erased. */
+        if (crow[r].len < 3 || memcmp(crow[r].ptr + crow[r].len - 3, "\x1b[K", 3) != 0)
+            sb_puts(&sb, "\x1b[K");
+    }
+    if (cn < pn) {
+        sb_puts(&sb, "\x1b[");
+        sb_put_u64(&sb, (uint64_t)(cn + 1));
+        sb_puts(&sb, ";1H\x1b[J");
+    }
+    sb_puts(&sb, "\x1b[?2026l");
+    if (sb.len >= cur_len || sb.len + 1 >= cap) return 0;
+    return sb.len;
+}
+
 static bool env_present(const char *name) {
     const char *v = getenv(name);
     return v && v[0] != '\0';
@@ -1185,9 +1325,15 @@ int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact) {
     state.last_refresh_ms = probe_now_ms();
 
     static char frame_raw[32768];
+    static char prev_raw[32768];
+    static char diff_raw[32768];
+    size_t prev_len = 0;
     bool dirty = true;
     while (!term_interrupted()) {
-        if (term_resized()) dirty = true;
+        if (term_resized()) {
+            dirty = true;
+            prev_len = 0; /* shape change: full redraw once */
+        }
 
         if (dirty) {
             int64_t cols = 80, rows = 24;
@@ -1195,12 +1341,20 @@ int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact) {
             StrBuf frame;
             sb_init(&frame, frame_raw, sizeof(frame_raw));
             render_frame(&state, cols, rows, &frame);
-            term_write_all(frame.data, (int64_t)frame.len);
+            size_t diff_len = frame_diff(prev_raw, prev_len, frame.data, frame.len,
+                                         diff_raw, sizeof(diff_raw));
+            if (diff_len > 0) term_write_all(diff_raw, (int64_t)diff_len);
+            else term_write_all(frame.data, (int64_t)frame.len);
+            memcpy(prev_raw, frame.data, frame.len);
+            prev_len = frame.len;
             dirty = false;
         }
 
         int64_t now = probe_now_ms();
-        int64_t wait_ms = -1; /* While paused, sleep until input or a signal. */
+        /* Sleep until the refresh deadline (forever when paused): keys and
+         * SIGWINCH/SIGTERM interrupt poll (handlers have no SA_RESTART),
+         * so no periodic wakeups are needed. */
+        int64_t wait_ms = -1;
         if (!state.paused) {
             int64_t next_at = state.last_refresh_ms + state.interval_s * 1000;
             int64_t rem = next_at - now;
@@ -1211,7 +1365,6 @@ int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact) {
                 dirty = true;
                 continue;
             }
-            /* poll() wakes immediately for keys/resizes; no 250 ms busy cadence. */
             wait_ms = rem;
         }
 

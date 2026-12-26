@@ -377,23 +377,36 @@ static int collect_smart_candidates(CFMutableDictionaryRef matching,
     io_service_t svc = 0;
     while ((svc = IOIteratorNext(iter)) != 0) {
         if (!ok) { IOObjectRelease(svc); continue; }
+        /* Dedup by registry ID before the metadata walk: the same
+         * service arrives from up to 3 matching sources, and metadata
+         * (recursive parent property searches) is the expensive part.
+         * A duplicate only needs metadata when it can still contribute
+         * fabric/model info the stored candidate lacks. */
+        uint64_t registry_id = 0;
+        int have_id = IORegistryEntryGetRegistryEntryID(
+                          svc, &registry_id) == KERN_SUCCESS &&
+                      registry_id != 0;
+        SmartCandidate *existing = NULL;
+        if (have_id) {
+            for (int i = 0; i < *count; i++)
+                if (candidates[i].registry_id == registry_id)
+                    existing = &candidates[i];
+        }
+        if (existing && existing->is_apple_fabric &&
+            existing->model[0] != '\0') {
+            IOObjectRelease(svc);
+            continue;
+        }
         int is_internal = 0, is_apple_fabric = 0;
         char model[64];
         smart_candidate_metadata(svc, &is_internal, &is_apple_fabric,
                                  model);
         if (!is_internal) { IOObjectRelease(svc); continue; }
-        uint64_t registry_id = 0;
-        if (IORegistryEntryGetRegistryEntryID(svc, &registry_id) !=
-                KERN_SUCCESS ||
-            registry_id == 0) {
+        if (!have_id) {
             ok = 0;
             IOObjectRelease(svc);
             continue;
         }
-        SmartCandidate *existing = NULL;
-        for (int i = 0; i < *count; i++)
-            if (candidates[i].registry_id == registry_id)
-                existing = &candidates[i];
         if (existing) {
             existing->is_apple_fabric =
                 existing->is_apple_fabric || is_apple_fabric;

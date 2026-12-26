@@ -32,13 +32,12 @@ int probe_counter_update(ProbeCounterState *st, const ProbeSample *samples,
     int set_changed = (n != st->count);
     int reset = 0;
     uint64_t delta_in = 0, delta_out = 0;
-    for (int i = 0; i < st->count; i++) st->ents[i].seen = 0;
     /* finalize removed */
     int i = 0;
     while (i < st->count) {
         ProbeEnt *e = &st->ents[i];
         int present = 0;
-        for (int s = 0; s < n; s++) if (samples[s].id == e->id) present = 1;
+        for (int s = 0; s < n; s++) if (samples[s].id == e->id) { present = 1; break; }
         if (present) { i++; continue; }
         set_changed = 1;
         if (e->prev_in >= e->base_in)
@@ -50,7 +49,7 @@ int probe_counter_update(ProbeCounterState *st, const ProbeSample *samples,
     for (int s = 0; s < n; s++) {
         ProbeEnt *e = NULL;
         for (int k = 0; k < st->count; k++)
-            if (st->ents[k].id == samples[s].id) e = &st->ents[k];
+            if (st->ents[k].id == samples[s].id) { e = &st->ents[k]; break; }
         if (!e) {
             if (st->count >= PROBE_MAX_ENTS) continue;
             set_changed = 1;
@@ -59,10 +58,8 @@ int probe_counter_update(ProbeCounterState *st, const ProbeSample *samples,
             e->base_in = e->prev_in = samples[s].in;
             e->base_out = e->prev_out = samples[s].out;
             e->rate_in = e->rate_out = -1;
-            e->seen = 1;
             continue;
         }
-        e->seen = 1;
         e->rate_in = e->rate_out = -1;
         if (gap_rebase) {
             if (e->prev_in >= e->base_in)

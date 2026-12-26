@@ -1,6 +1,6 @@
 # m4-monitor
 
-Lightweight CLI/TUI system monitor for Apple Silicon (Mac mini M4), written in **pure C11** (`1.0.0`) with zero external dependencies, zero dynamic allocations per TUI frame, and LTO + dead-code stripping (`-O3 -flto`).
+Lightweight CLI/TUI system monitor for Apple Silicon (Mac mini M4), written in **pure C11** (`1.0.0`) with zero external dependencies, zero dynamic allocations per TUI frame, and LTO + dead-code stripping (`-O2 -flto`, `-mcpu=apple-m4` when built on an M4).
 
 No `sudo` required.
 
@@ -24,7 +24,7 @@ Requires only a C11 compiler (`clang` via Xcode Command Line Tools on macOS, or 
 ./install.sh
 ```
 
-`install.sh` runs the full C11 unit test suite (`counter_test` + `monitor_test`) under `-Wall -Wextra -Werror` and **ASan + UBSan**, builds `m4-monitor` with `-O3 -flto` (linking `IOKit`, `CoreFoundation`, and `SystemConfiguration` on macOS with `-Wl,-dead_strip`), smoke-tests `--version`, and atomically installs to `~/.local/bin/m4-monitor`.
+`install.sh` runs the full C11 unit test suite (`counter_test` + `monitor_test`) under `-Wall -Wextra -Werror` and **ASan + UBSan**, builds `m4-monitor` with `-O2 -flto` (linking `IOKit`, `CoreFoundation`, and `SystemConfiguration` on macOS with `-Wl,-dead_strip`), smoke-tests `--version`, and atomically installs to `~/.local/bin/m4-monitor`.
 
 Uninstall:
 
