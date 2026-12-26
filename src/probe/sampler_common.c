@@ -51,7 +51,10 @@ int64_t probe_wait_ms(int64_t ms) {
     struct timespec ts;
     ts.tv_sec = ms / 1000;
     ts.tv_nsec = (ms % 1000) * 1000000L;
-    while (nanosleep(&ts, &ts) != 0) {}
+    while (nanosleep(&ts, &ts) != 0) {
+        if (errno == EINTR) continue;
+        return 0;
+    }
     return 1;
 }
 
