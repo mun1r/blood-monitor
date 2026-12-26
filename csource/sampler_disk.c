@@ -10,7 +10,9 @@
 
 static inline double now_seconds(void) { return probe_now_seconds(); }
 static inline int64_t clamp_i64(uint64_t v) { return probe_clamp_i64(v); }
+#if !defined(__APPLE__)
 static inline uint64_t hash_name(const char *name) { return probe_hash_name(name); }
+#endif
 static inline int counter_update(ProbeCounterState *st, const ProbeSample *samples,
                                  int n, double now,
                                  int64_t *rate_in, int64_t *rate_out,
