@@ -5,7 +5,7 @@
 #include <string.h>
 
 const char *version_text(void) {
-    return "m4-monitor 1.0.0 (C11)\n";
+    return "m4-monitor 1.0.1 (C11)\n";
 }
 
 const char *help_text(void) {

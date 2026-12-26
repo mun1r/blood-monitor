@@ -13,12 +13,5 @@ fi
 cd "$ROOT"
 make CC="$CC" test
 make CC="$CC" all
-
 ./build/m4-monitor --version
-
-mkdir -p "$PREFIX"
-TMP="$PREFIX/.m4-monitor.tmp.$$"
-cp ./build/m4-monitor "$TMP"
-chmod 755 "$TMP"
-mv -f "$TMP" "$PREFIX/m4-monitor"
-echo "Installed $PREFIX/m4-monitor"
+make CC="$CC" PREFIX="$PREFIX" install

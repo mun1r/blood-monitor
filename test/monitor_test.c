@@ -266,7 +266,7 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"logical_cpus\":null"));
     assert(contains(sb.data, "\"uptime_seconds\":null"));
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
-    assert(strcmp(version_text(), "m4-monitor 1.0.0 (C11)\n") == 0);
+    assert(strcmp(version_text(), "m4-monitor 1.0.1 (C11)\n") == 0);
 }
 
 static void test_frame_diff_and_height_fit(void) {

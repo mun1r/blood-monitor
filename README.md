@@ -1,6 +1,6 @@
 # m4-monitor
 
-Lightweight CLI/TUI system monitor for Apple Silicon (Mac mini M4), written in **pure C11** (`1.0.0`) with zero external dependencies, zero dynamic allocations per TUI frame, and LTO + dead-code stripping (`-O2 -flto`, `-mcpu=apple-m4` when built on an M4).
+Lightweight CLI/TUI system monitor for Apple Silicon (Mac mini M4), written in **pure C11** (`1.0.1`) with zero external dependencies, zero dynamic allocations per TUI frame, row-diff rendering, and LTO + dead-code stripping (`-O2 -flto`, `-mcpu=apple-m4` when built on an M4).
 
 No `sudo` required.
 
