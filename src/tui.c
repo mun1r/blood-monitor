@@ -1200,7 +1200,7 @@ int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact) {
         }
 
         int64_t now = probe_now_ms();
-        int64_t wait_ms = 250;
+        int64_t wait_ms = -1; /* While paused, sleep until input or a signal. */
         if (!state.paused) {
             int64_t next_at = state.last_refresh_ms + state.interval_s * 1000;
             int64_t rem = next_at - now;
@@ -1211,7 +1211,8 @@ int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact) {
                 dirty = true;
                 continue;
             }
-            wait_ms = rem < 250 ? rem : 250;
+            /* poll() wakes immediately for keys/resizes; no 250 ms busy cadence. */
+            wait_ms = rem;
         }
 
         int64_t key = term_poll_key(wait_ms);
