@@ -53,13 +53,17 @@ int64_t probe_load_1m_x100(void) { return load_1m_x100; }
 int64_t probe_load_5m_x100(void) { return load_5m_x100; }
 int64_t probe_load_15m_x100(void) { return load_15m_x100; }
 
+/* Physical RAM is fixed for the process lifetime: cache once measured > 0. */
+static int64_t cached_total_memory = -1;
 int64_t probe_total_memory_bytes(void) {
+    if (cached_total_memory > 0) return cached_total_memory;
 #if defined(__APPLE__)
     uint64_t memsize = 0;
     size_t sz = sizeof(memsize);
     if (sysctlbyname("hw.memsize", &memsize, &sz, NULL, 0) == 0 && memsize > 0 &&
         memsize <= (uint64_t)INT64_MAX) {
-        return (int64_t)memsize;
+        cached_total_memory = (int64_t)memsize;
+        return cached_total_memory;
     }
     return -1;
 #else
@@ -68,7 +72,8 @@ int64_t probe_total_memory_bytes(void) {
     if (pages <= 0 || page_size <= 0) return -1;
     __int128 total = (__int128)pages * (__int128)page_size;
     if (total > INT64_MAX) return -1;
-    return (int64_t)total;
+    cached_total_memory = (int64_t)total;
+    return cached_total_memory;
 #endif
 }
 
@@ -95,6 +100,11 @@ static void clear_cpu_core_pcts(void) {
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+
+/* Processor slot numbers are boot-stable: fetch PROCESSOR_BASIC_INFO once,
+ * not on every tick. -1 = not loaded yet. */
+static int basic_slots[PROBE_MAX_CORES];
+static int basic_count = -1;
 
 #ifdef kIOMainPortDefault
 #define PROBE_CPU_IO_PORT kIOMainPortDefault
@@ -234,15 +244,27 @@ int64_t probe_cpu_percent_x10(void) {
         return -1;
     }
 
-    natural_t num_basic = 0;
-    processor_info_array_t basic_raw = NULL;
-    mach_msg_type_number_t num_basic_info = 0;
-    int has_basic =
-        host_processor_info(host_port(), PROCESSOR_BASIC_INFO,
-                            &num_basic, &basic_raw, &num_basic_info) ==
-            KERN_SUCCESS &&
-        basic_raw != NULL;
-    processor_basic_info_t basic = (processor_basic_info_t)basic_raw;
+    /* Fetch the slot map only when the CPU count changes; reuse afterwards. */
+    int want_basic = (int)num_cpus < PROBE_MAX_CORES ? (int)num_cpus : PROBE_MAX_CORES;
+    if (basic_count != want_basic) {
+        natural_t num_basic = 0;
+        processor_info_array_t basic_raw = NULL;
+        mach_msg_type_number_t num_basic_info = 0;
+        if (host_processor_info(host_port(), PROCESSOR_BASIC_INFO,
+                                &num_basic, &basic_raw, &num_basic_info) ==
+                KERN_SUCCESS && basic_raw != NULL) {
+            int m = (int)num_basic < PROBE_MAX_CORES ? (int)num_basic : PROBE_MAX_CORES;
+            for (int i = 0; i < m; i++) {
+                int32_t slot = ((processor_basic_info_t)basic_raw)[i].slot_num;
+                basic_slots[i] = (slot >= 0 && slot < PROBE_MAX_CORES) ? slot : i;
+            }
+            basic_count = m;
+            vm_deallocate(mach_task_self_, (vm_address_t)basic_raw,
+                          (vm_size_t)num_basic_info * sizeof(integer_t));
+        } else {
+            basic_count = -1;
+        }
+    }
 
     int curr_max = (int)(num_info / CPU_STATE_MAX);
     int safe_curr = (int)num_cpus;
@@ -254,19 +276,15 @@ int64_t probe_cpu_percent_x10(void) {
     cpu_e_count = 0;
     for (int i = 0; i < safe_curr; i++) {
         uint32_t slot = (uint32_t)i;
-        if (has_basic && (natural_t)i < num_basic &&
-            basic[i].slot_num >= 0 && basic[i].slot_num < PROBE_MAX_CORES) {
-            slot = (uint32_t)basic[i].slot_num;
+        if (basic_count >= 0 && i < basic_count && basic_slots[i] >= 0 &&
+            basic_slots[i] < PROBE_MAX_CORES) {
+            slot = (uint32_t)basic_slots[i];
         }
         uint8_t kind = slot < PROBE_MAX_CORES ? slot_kind_map[slot] : PROBE_CORE_UNKNOWN;
         cpu_core_kind[i] = kind;
         cpu_core_slot[i] = (int64_t)slot;
         if (kind == PROBE_CORE_P) cpu_p_count++;
         else if (kind == PROBE_CORE_E) cpu_e_count++;
-    }
-    if (basic_raw) {
-        vm_deallocate(mach_task_self_, (vm_address_t)basic_raw,
-                      (vm_size_t)num_basic_info * sizeof(integer_t));
     }
 
     clear_cpu_core_pcts();
@@ -446,10 +464,14 @@ int64_t probe_memory_refresh(void) {
     mem_used = mem_app = mem_wired = mem_compressed = mem_cache = mem_free = -1;
 #if defined(__APPLE__)
     mach_port_t host = host_port();
-    vm_size_t page_size = 0;
-    if (host_page_size(host, &page_size) != KERN_SUCCESS || page_size == 0) {
-        return 0;
+    static vm_size_t cached_page_size = 0;
+    if (cached_page_size == 0) {
+        if (host_page_size(host, &cached_page_size) != KERN_SUCCESS ||
+            cached_page_size == 0) {
+            return 0;
+        }
     }
+    vm_size_t page_size = cached_page_size;
     vm_statistics64_data_t stats;
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
     if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats,

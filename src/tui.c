@@ -208,10 +208,11 @@ static void line_append_spaces(Line *l, int64_t count) {
 static void line_span(Line *l, bool color, uint32_t hex, bool bold, bool dim, const char *text) {
     if (!text || text[0] == '\0') return;
     size_t slen = strlen(text);
+    int64_t span_cols = utf8_cols_n(text, slen);
     if (l->max_cols > 0) {
         int64_t rem = l->max_cols - l->cols;
         if (rem <= 0) return;
-        if (utf8_cols_n(text, slen) > rem) {
+        if (span_cols > rem) {
             /* Never cut a number in half: drop a digit-bearing span whole when narrow. */
             bool has_digit = false;
             for (size_t i = 0; i < slen; i++) {
@@ -219,6 +220,7 @@ static void line_span(Line *l, bool color, uint32_t hex, bool bold, bool dim, co
             }
             if (has_digit && l->cols > 0) return;
             slen = utf8_take_cols_len(text, slen, rem);
+            span_cols = utf8_cols_n(text, slen);
         }
         if (slen == 0) return;
     }
@@ -243,7 +245,7 @@ static void line_span(Line *l, bool color, uint32_t hex, bool bold, bool dim, co
         sb_putn(&sb, text, slen);
     }
     l->len = sb.len;
-    l->cols += utf8_cols_n(text, slen);
+    l->cols += span_cols;
 }
 
 static inline void line_dim(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, INK_MUTED, false, true, t); }
@@ -633,7 +635,11 @@ static Panel g_panels[7];
 
 static void col_push(ColLines *dst, const char *line) {
     if (dst->count >= COL_MAX_ROWS) return;
-    snprintf(dst->rows[dst->count++], LINE_BUF_CAP, "%s", line);
+    size_t n = strlen(line);
+    if (n >= LINE_BUF_CAP) n = LINE_BUF_CAP - 1;
+    memcpy(dst->rows[dst->count], line, n);
+    dst->rows[dst->count][n] = '\0';
+    dst->count++;
 }
 
 static void render_panel_boxed(ColLines *dst, const TuiState *s, const Panel *p, int64_t inner_w, bool bordered) {
@@ -1092,14 +1098,16 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 
 static void refresh_tui_state(TuiState *s) {
     s->snap = sample_live(s->mode, false);
-    s->gpu_ms = probe_diag_gpu_ms();
-    s->smart_ms = probe_diag_smart_ms();
-    s->therm_ms = probe_diag_therm_ms();
-    s->net_ms = probe_diag_net_ms();
-    s->disk_ms = probe_diag_disk_ms();
-    s->classify_count = probe_diag_classify_count();
-    s->ip_count = probe_diag_ip_count();
-    s->wake_count = probe_diag_wake_count();
+    if (s->diag) {
+        s->gpu_ms = probe_diag_gpu_ms();
+        s->smart_ms = probe_diag_smart_ms();
+        s->therm_ms = probe_diag_therm_ms();
+        s->net_ms = probe_diag_net_ms();
+        s->disk_ms = probe_diag_disk_ms();
+        s->classify_count = probe_diag_classify_count();
+        s->ip_count = probe_diag_ip_count();
+        s->wake_count = probe_diag_wake_count();
+    }
     history_push(&s->history, spark_char(s->snap.cpu_x10));
     history_push(&s->gpu_history, spark_char(s->snap.gpu_x10));
     history_push(&s->net_history, spark_rate_char(s->snap.net_down));

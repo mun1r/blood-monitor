@@ -51,15 +51,17 @@ static inline void sb_repeat_c(StrBuf *sb, char c, size_t count) {
 }
 
 static inline void sb_repeat_s(StrBuf *sb, const char *s, size_t count) {
-    if (!s || count == 0) return;
+    if (!s || count == 0 || sb->len + 1 >= sb->cap) return;
     size_t slen = strlen(s);
     if (slen == 0) return;
+    size_t avail = sb->cap - sb->len - 1;
+    size_t allowed = avail / slen;
+    if (count > allowed) count = allowed;
     for (size_t i = 0; i < count; i++) {
-        if (sb->len + slen >= sb->cap) break;
         memcpy(sb->data + sb->len, s, slen);
         sb->len += slen;
     }
-    if (sb->cap > 0) sb->data[sb->len] = '\0';
+    sb->data[sb->len] = '\0';
 }
 
 #if defined(__GNUC__) || defined(__clang__)

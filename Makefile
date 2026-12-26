@@ -9,12 +9,12 @@ ifeq ($(UNAME_S),Darwin)
   MACOSX_DEPLOYMENT_TARGET ?= $(if $(HOST_MACOS_MAJOR),$(HOST_MACOS_MAJOR),15).0
   PLATFORM_CFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
   PLATFORM_LDFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -framework IOKit -framework CoreFoundation -framework SystemConfiguration
-  OPT_CFLAGS := -O3 -flto
-  OPT_LDFLAGS := -flto -Wl,-dead_strip
+  OPT_CFLAGS := -O3 -flto -ffunction-sections -fdata-sections -fno-common
+  OPT_LDFLAGS := -flto -Wl,-dead_strip -Wl,-S
 else
   PLATFORM_CFLAGS := -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
   PLATFORM_LDFLAGS := -lm
-  OPT_CFLAGS := -O3 -flto=auto -ffunction-sections -fdata-sections
+  OPT_CFLAGS := -O3 -flto=auto -ffunction-sections -fdata-sections -fno-common
   OPT_LDFLAGS := -flto=auto -Wl,--gc-sections
 endif
 
