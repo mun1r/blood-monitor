@@ -1,4 +1,5 @@
 /* Shared monotonic clocks, sleep/wake detection, wait helper, and text copy. */
+#include <errno.h>
 #include <stdint.h>
 #include <time.h>
 #include "sampler.h"
