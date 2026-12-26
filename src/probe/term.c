@@ -132,6 +132,7 @@ void term_write_all(const char *data, int64_t len) {
             if (errno == EINTR) continue;
             break;
         }
+        if (n == 0) break;
         off += (size_t)n;
     }
 }
